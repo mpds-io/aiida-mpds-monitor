@@ -23,10 +23,11 @@ EXTRA_RUNNING = "monitor_running_interval"
 
 @dataclass(frozen=True)
 class RunningDetails:
-    """Scheduler details available for a currently executing process."""
+    """Live scheduler state and optional details for a running job."""
 
     running_since: Optional[datetime] = None
     hostname: Optional[str] = None
+    scheduler_running: Optional[bool] = None
 
 
 def _aware(value: datetime) -> datetime:
@@ -102,7 +103,7 @@ def resolve_allocated_servers(logger_: logging.Logger = logger) -> Optional[int]
 def resolve_running_details(
     nodes: Iterable[ProcessNode], logger_: logging.Logger = logger
 ) -> dict[str, RunningDetails]:
-    """Resolve scheduler start times and hostnames when the plugin exposes them."""
+    """Resolve scheduler state, start times, and hostnames when available."""
     result: dict[str, RunningDetails] = {}
     yascheduler_nodes = {}
     for node in nodes:
@@ -134,17 +135,19 @@ def resolve_running_details(
         )
         if completed.returncode != 0:
             logger_.warning(
-                "yascheduler timestamp query failed with exit code %s",
+                "yascheduler status query failed with exit code %s",
                 completed.returncode,
             )
             return result
         for task in json.loads(completed.stdout):
-            if task.get("status") != "RUNNING":
-                continue
             node = yascheduler_nodes.get(str(task.get("task_id")))
-            updated_at = task.get("updated_at")
-            if node is None:
+            status = task.get("status")
+            if node is None or status not in ("TO_DO", "RUNNING", "DONE"):
                 continue
+            if status != "RUNNING":
+                result[node.uuid] = RunningDetails(scheduler_running=False)
+                continue
+            updated_at = task.get("updated_at")
             previous = result.get(node.uuid, RunningDetails())
             running_since = previous.running_since
             if updated_at:
@@ -155,10 +158,11 @@ def resolve_running_details(
             result[node.uuid] = RunningDetails(
                 running_since=running_since,
                 hostname=hostname or None,
+                scheduler_running=True,
             )
     except (OSError, subprocess.SubprocessError, ValueError, TypeError) as exc:
         logger_.warning(
-            "Could not resolve yascheduler RUNNING timestamps (%s)",
+            "Could not resolve yascheduler status (%s)",
             type(exc).__name__,
         )
     return result
@@ -175,11 +179,15 @@ def resolve_running_since(
     }
 
 
-def running_source(node: ProcessNode) -> Optional[str]:
+def running_source(
+    node: ProcessNode, scheduler_running: Optional[bool] = None,
+) -> Optional[str]:
     """Recognize an executing AiiDA process or scheduler calculation."""
     state = getattr(node.process_state, "value", node.process_state)
     if state not in ("created", "waiting", "running"):
         return None
+    if scheduler_running is not None:
+        return "scheduler" if scheduler_running else None
     get_scheduler_state = getattr(node, "get_scheduler_state", None)
     scheduler = get_scheduler_state() if callable(get_scheduler_state) else None
     scheduler = getattr(scheduler, "value", scheduler)
@@ -242,8 +250,9 @@ class RunningNotifications:
         now: Optional[datetime] = None,
         running_since: Optional[datetime] = None,
         hostname: Optional[str] = None,
+        scheduler_running: Optional[bool] = None,
     ) -> None:
-        source = running_source(node)
+        source = running_source(node, scheduler_running)
         try:
             now = now or datetime.now(timezone.utc)
             now = _aware(now)

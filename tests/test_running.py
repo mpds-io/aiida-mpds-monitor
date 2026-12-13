@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -472,6 +473,7 @@ def test_resolve_running_since_uses_yascheduler_updated_at():
         "2026-09-06T11:32:47+02:00"
     )
     assert result[node.uuid].hostname == "worker-05"
+    assert result[node.uuid].scheduler_running is True
     run.assert_called_once_with(
         ["/venv/bin/yastatus", "--jobs", "10050", "--json"],
         capture_output=True,
@@ -494,6 +496,37 @@ def test_resolve_running_details_omits_unassigned_yascheduler_hostname():
         run.return_value = SimpleNamespace(returncode=0, stdout=output)
         details = resolve_running_details([node])[node.uuid]
     assert details.hostname is None
+
+
+@pytest.mark.parametrize(
+    ("process_state", "cached_state", "live_state"),
+    [
+        ("waiting", "RUNNING", "DONE"),
+        ("running", "DONE", "DONE"),
+        ("waiting", "RUNNING", "TO_DO"),
+        ("waiting", "RUNNING", "RUNNING"),
+    ],
+)
+def test_scan_uses_live_yascheduler_state(process_state, cached_state, live_state):
+    node = make_node(process_state)
+    node.computer.scheduler_type = "yascheduler"
+    node.base.attributes = {"job_id": "10050"}
+    node.get_scheduler_state = lambda: cached_state
+    node.base.extras.set(EXTRA_RUNNING, {"since": NOW.isoformat(), "source": "scheduler"})
+    tracker = RunningNotifications(MagicMock(), hours=3)
+    config = {"workchain_hierarchy": {"Calculation": {}}}
+    output = json.dumps([{"task_id": 10050, "status": live_state}])
+    with patch.object(daemon, "QueryBuilder") as qb, patch(
+        "aiida_mpds_monitor.running.subprocess.run",
+        return_value=SimpleNamespace(returncode=0, stdout=output),
+    ):
+        qb.return_value.iterall.return_value = iter([(node,)])
+        daemon.scan_notifications(config, MagicMock(), tracker)
+
+    is_running = live_state == "RUNNING"
+    assert (tracker.overdue_report() is not None) is is_running
+    assert f"RUNNING: {int(is_running)}" in tracker.statistics_report().splitlines()
+    assert (node.base.extras.get(EXTRA_RUNNING) is not None) is is_running
 
 
 @pytest.mark.parametrize("failure", ["exit", "invalid", "timeout"])

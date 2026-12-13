@@ -687,6 +687,7 @@ def scan_notifications(config, logger, running: RunningNotifications) -> None:
             node,
             running_since=details.running_since if details else None,
             hostname=details.hostname if details else None,
+            scheduler_running=details.scheduler_running if details else None,
         )
     running.finish_scan()
 

@@ -5,17 +5,18 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "aiida-mpds-monitor"
 version = "0.12.4"
-description = "AiiDA webhook monitor for MPDS workflows"
+description = "AiiDA webhook monitor for the MPDS DFT workflows"
 readme = "README.md"
 license = "MIT"
 authors = [
-    { name = "Anton Domnin", email = "a.v.daomnin@gmail.com" }
+    { name = "Anton Domnin", email = "a.v.daomnin@gmail.com" },
+    { name = "Alina Zhidkovskaya", email = "alina@mpds.io" },
+    { name = "Evgeny Blokhin", email = "eb@tilde.pro" }
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "Operating System :: POSIX :: Linux",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -29,7 +30,7 @@ dependencies = [
     "aiida-core>=2.0",
     "PyYAML",
     "requests",
-    "dft_organizer @ git+https://github.com/mpds-io/dft_organizer",
+    "dft_organizer @ git+https://github.com/mpds-io/dft-organizer",
 ]
 
 [project.optional-dependencies]
@@ -40,8 +41,8 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/mpds-io/aiida_mpds_monitor"
-Repository = "https://github.com/mpds-io/aiida_mpds_monitor"
+Homepage = "https://github.com/mpds-io/aiida-mpds-monitor"
+Repository = "https://github.com/mpds-io/aiida-mpds-monitor"
 
 [tool.setuptools.packages.find]
 include = ["aiida_mpds_monitor*"]
@@ -55,4 +56,4 @@ aiida-mpds-stub = "aiida_mpds_monitor.stub_server:main"
 aiida-mpds-repair-crystal = "aiida_mpds_monitor.repair_crystal:main"
 
 [tool.uv.sources]
-dft-organizer = { git = "https://github.com/mpds-io/dft_organizer.git" }
+dft-organizer = { git = "https://github.com/mpds-io/dft-organizer.git" }

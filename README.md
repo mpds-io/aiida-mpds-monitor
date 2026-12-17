@@ -134,6 +134,22 @@ Archive completion can mean that there was nothing to publish. The checker canno
 which files MPDS holds. A timeout after acceptance or delivery via `aiida-mpds-submit` can
 leave confirmation missing.
 
+**Calculation failures remain visible even with `--problems-only`.** The checker follows
+the latest configured child attempt, so it can flag a failed calculation even when its
+base workchain exited with status zero. A successful retry supersedes an earlier failure.
+For example, an acknowledged failure can appear as follows.
+
+```text
+SiC - 12404 - calculation FAILED (child 12405 excepted, OUTPUT missing) - delivery ok
+SiC - 12400 - parent FAILED (excepted)
+SiC - 12400 - skipped - archive: no publishable successful results
+```
+
+Use `verdi process report 12405` to investigate the child. The summary counts failed
+calculations separately from delivery results. A failed calculation with acknowledged
+delivery alone leaves the exit code at 0. Parent diagnostics do not add another
+calculation to the totals.
+
 An example audit with one shared archive issue looks like this.
 
 ```text

@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from aiida_mpds_monitor import audit, daemon
+from aiida_mpds_monitor import audit, check, daemon
 from aiida_mpds_monitor.status import EXTRA_ARCHIVE_PROCESSED, EXTRA_PARENT_PROCESSED
 
 
@@ -51,13 +51,58 @@ def test_delivery_independent_of_calculation_result(tree, state):
     parent.marks.update({EXTRA_PARENT_PROCESSED: True, EXTRA_ARCHIVE_PROCESSED: True})
     assert inspector().inspect(parent).rows[0].reason == "terminal webhook not confirmed"
     base.marks[EXTRA_PARENT_PROCESSED] = True
-    assert inspector().inspect(parent).rows[0].status == "ok"
+    row, = inspector().inspect(parent).rows
+    assert row.status == "ok"
+    assert bool(row.failure) == (state != "finished")
+
+
+@pytest.mark.parametrize("args", [[], ["--problems-only"]])
+@pytest.mark.parametrize("acknowledged", [True, False])
+def test_failed_child_is_visible_even_when_base_finished(
+    tree, tmp_path, capsys, args, acknowledged,
+):
+    parent, base = tree
+    parent.is_excepted = True
+    parent.is_finished_ok = False
+    child = Workflow(3, process_label="Calc", state="excepted")
+    child.exception = "secret trace\nFileNotFoundError: object with path `OUTPUT` does not exist."
+    base.called = [child]
+    base.marks[EXTRA_PARENT_PROCESSED] = acknowledged
+    config = tmp_path / "conf.yaml"
+    config.write_text("workchain_hierarchy: {Parent: {Base: [Calc]}}")
+    with patch.object(check, "load_profile", return_value=SimpleNamespace(name="test")), patch.object(
+        audit, "discover", return_value=[parent]
+    ):
+        assert check.main(["--config", str(config), *args]) == int(not acknowledged)
+    text = capsys.readouterr().out
+    delivery = "ok" if acknowledged else "NOT OK - terminal webhook not confirmed"
+    assert f"Si - 2 - calculation FAILED (child 3 excepted, OUTPUT missing) - delivery {delivery}" in text
+    assert "secret" not in text and "FileNotFoundError" not in text
+    assert "Si - 1 - parent FAILED (excepted)" in text
+    assert "skipped - archive: no publishable successful results" in text
+    assert "failed calculations: 1" in text
+
+
+def test_failed_child_with_exit_status_and_successful_retry(tree):
+    parent, base = tree
+    parent.marks[EXTRA_ARCHIVE_PROCESSED] = True
+    failed = Workflow(4, process_label="Calc", state="finished")
+    failed.is_failed = True
+    failed.is_finished_ok = False
+    failed.exit_status = 123
+    failed.exit_code = SimpleNamespace(status=123)
+    base.called.append(failed)
+    assert inspector().inspect(parent).rows[0].failure == "child 4 exit status 123"
+    base.called.extend([Workflow(5, process_label="Calc"),
+                        Workflow(6, process_label="Other", state="killed")])
+    assert not inspector().inspect(parent).rows[0].failure
 
 
 def test_failed_parent_fallback_and_exclusions(tree):
     parent = Workflow(1, process_label="Parent", state="excepted")
     row, = inspector().inspect(parent, send=True).rows
     assert row.node is parent and row.missing_webhook
+    assert row.failure == "excepted"
     parent.marks[EXTRA_PARENT_PROCESSED] = True
     assert inspector().inspect(parent, send=True).rows[0].status == "ok"
     parent.called = [Workflow(2, label="")]
@@ -66,8 +111,6 @@ def test_failed_parent_fallback_and_exclusions(tree):
 
 
 def test_pending_and_skipped_exit_zero(tree, tmp_path, capsys):
-    from aiida_mpds_monitor import check
-
     parent, base = tree
     parent.called = [Workflow(4, state="running"), Workflow(5, label=" ")]
     config = tmp_path / "conf.yaml"

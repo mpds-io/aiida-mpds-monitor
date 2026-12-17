@@ -14,7 +14,8 @@ from . import daemon, filters
 from .generate_archive import has_publishable_results, unsuccessful_subnodes
 from .status import (
     EXTRA_ARCHIVE_PROCESSED, EXTRA_ARCHIVE_RECOVERY, EXTRA_INPROGRESS_SENT,
-    EXTRA_PARENT_PROCESSED, STATUS_WAITING, get_node_status,
+    EXTRA_PARENT_PROCESSED, EXTRA_VALIDATION, STATUS_EXC, STATUS_WAITING,
+    get_child_calculations, get_node_status,
 )
 from .webhook import ArchiveUploadErrors, EXTRA_ARCHIVE_SERVER_ERRORS
 
@@ -27,6 +28,7 @@ class Calculation:
     status: str
     reason: str = ""
     missing_webhook: bool = False
+    failure: str = ""
 
 
 @dataclass
@@ -43,6 +45,7 @@ class Family:
     parent: WorkChainNode
     rows: list[Calculation]
     archive: Optional[Archive] = None
+    parent_failure: str = ""
 
 
 def discover(
@@ -61,17 +64,51 @@ def discover(
     return sorted((row[0] for row in query.iterall()), key=lambda node: node.pk)
 
 
+def failure_reason(node: WorkChainNode, children: list[str]) -> str:
+    """Explain a terminal failure without printing arbitrary exception text."""
+    # Match the monitor's last-attempt rule. Earlier failed retries can be superseded.
+    attempts = get_child_calculations(node, children) if children else []
+    last = max(attempts, key=lambda child: child.pk, default=None)
+    if last is not None and (last.is_failed or last.is_excepted or last.is_killed):
+        source, prefix = last, f"child {last.pk} "
+    else:
+        source, prefix = node, ""
+
+    if source.is_excepted:
+        reason = "excepted"
+        # Exception strings can contain credentials and tracebacks. Only emit known hints.
+        error = getattr(source, "exception", None)
+        missing_output = "FileNotFoundError: object with path `OUTPUT` does not exist"
+        if isinstance(error, str) and missing_output in error:
+            reason += ", OUTPUT missing"
+    elif source.is_killed:
+        reason = "killed"
+    elif source.is_failed:
+        code = getattr(source, "exit_status", None)
+        reason = f"exit status {code}" if code else "failed"
+    else:
+        validation = source.base.extras.get(EXTRA_VALIDATION, None)
+        if isinstance(validation, dict) and validation.get("status") == "broken":
+            return "failed validation"
+        reason = "error status"
+    return prefix + reason
+
+
 def inspect_webhook(node: WorkChainNode, children: list[str]) -> Calculation:
-    """A delivered failure status is as valid as a delivered success status."""
+    """Keep the calculation outcome separate from acknowledgement of its status."""
     try:
-        if get_node_status(node, child_types=children) == STATUS_WAITING or not node.is_terminated:
+        status = get_node_status(node, child_types=children)
+        if status == STATUS_WAITING or not node.is_terminated:
             return Calculation(node, "pending", f"calculation {node.process_state.value}")
+        failure = ""
+        if status.startswith(STATUS_EXC) or node.is_failed:
+            failure = failure_reason(node, children)
         if node.base.extras.get(EXTRA_PARENT_PROCESSED, False) is True:
-            return Calculation(node, "ok")
+            return Calculation(node, "ok", failure=failure)
         reason = "terminal webhook not confirmed"
         if node.base.extras.get(EXTRA_INPROGRESS_SENT, False) is True:
             reason += " (only in-progress acknowledged)"
-        return Calculation(node, "NOT OK", reason, missing_webhook=True)
+        return Calculation(node, "NOT OK", reason, missing_webhook=True, failure=failure)
     except Exception:
         return Calculation(node, "NOT OK", "webhook or state inspection failed")
 
@@ -261,4 +298,7 @@ class Audit:
             if row.status == "ok" and archive.status in ("pending", "NOT OK"):
                 row.status = archive.status
                 row.reason = f"see archive for parent {parent.pk}"
-        return Family(parent, sorted(rows + checks, key=lambda row: row.node.pk), archive)
+        return Family(
+            parent, sorted(rows + checks, key=lambda row: row.node.pk), archive,
+            parent_failure=failure_reason(parent, []) if broken else "",
+        )

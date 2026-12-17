@@ -327,6 +327,7 @@ def test_crystal_repair_rechecks_webhook(cli, generated, nodes):
         code, text = cli(SEND)
     assert post.call_count == 2 and code == 1
     assert "terminal webhook not confirmed" in text and "archives uploaded: 1" in text
+    assert "calculation FAILED (failed validation)" in text
     assert parent.base.extras.get(ARCHIVE) is True
     assert PROCESSED not in parent.base.extras.all
     assert base.base.extras.get(PROCESSED) is False

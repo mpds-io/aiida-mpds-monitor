@@ -61,15 +61,22 @@ class Report:
         for row in family.rows:
             counts[row.status] += 1
             counts["webhooks"] += row.missing_webhook
-            if self.args.problems_only and row.status == "ok":
+            if self.args.problems_only and row.status == "ok" and not row.failure:
                 continue
             label = self.clean(row.node.label or "") or "(label not set)"
             reason = f" - {row.reason}" if row.reason else ""
-            print(f"{label} - {row.node.pk} - {row.status}{reason}")
+            outcome = ""
+            if row.failure:
+                counts["failed_calculations"] += 1
+                outcome = f"calculation FAILED ({row.failure}) - delivery "
+            print(f"{label} - {row.node.pk} - {outcome}{row.status}{reason}")
 
         archive = family.archive
         if archive is None:
             return
+        label = self.clean(family.parent.label or "") or "(parent label not set)"
+        if family.parent_failure:
+            print(f"{label} - {family.parent.pk} - parent FAILED ({family.parent_failure})")
         counts["archives"] += archive.status == "NOT OK"
         counts["eligible"] += bool(archive.sources)
         counts[archive.action + "_archives"] += 1
@@ -81,7 +88,6 @@ class Report:
             return
         if self.args.problems_only and archive.status == "ok" and archive.action != "uploaded":
             return
-        label = self.clean(family.parent.label or "") or "(parent label not set)"
         print(f"{label} - {family.parent.pk} - {archive.status} - archive: {reason}")
 
     def finish(self) -> int:
@@ -103,16 +109,19 @@ class Report:
             print(f"Preview: aiida-mpds-check{target} --send-missing-archives --dry-run")
         if c["webhooks"]:
             print("Archive recovery cannot confirm terminal webhooks.")
+        failures = ""
+        if c["failed_calculations"]:
+            failures = f"; failed calculations: {c['failed_calculations']}"
         print(f"Summary: {c['ok']} ok, {c['NOT OK']} NOT OK, {c['pending']} pending, "
               f"{c['skipped']} skipped; archives uploaded: {c['uploaded_archives']}; "
-              f"archive uploads failed: {c['failed_archives']}")
+              f"archive uploads failed: {c['failed_archives']}{failures}")
         return int(bool(c["NOT OK"] or c["archives"] or c["failed_archives"]))
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="aiida-mpds-check", allow_abbrev=False,
-        description="Audit local AiiDA acknowledgements. Read-only by default.",
+        description="Check calculation failures and local delivery records. Read-only by default.",
         epilog="Timeouts and aiida-mpds-submit can leave accepted deliveries unmarked. "
                "Retrying can duplicate an upload. No remote lookup or webhook is sent.",
     )
@@ -122,7 +131,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("-p", "--period", type=int, metavar="DAYS",
                         help="Limit the scan by parent creation time, e.g. -p 30 for the last 30 days.")
     parser.add_argument("--problems-only", action="store_true",
-                        help="Hide ok calculations without changing totals or recovery scope.")
+                        help="Hide successful, acknowledged calculations. Keep failures visible.")
     parser.add_argument("--send-missing-archives", action="store_true",
                         help="Upload eligible archives without local confirmation.")
     parser.add_argument("--dry-run", action="store_true",

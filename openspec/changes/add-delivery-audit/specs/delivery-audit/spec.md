@@ -91,6 +91,12 @@ calculation succeeded scientifically.
 - **WHEN** terminal base NaCl with PK 42 has its terminal marker and its parent has `webhook_archive_processed=True`
 - **THEN** print exactly `NaCl - 42 - ok`, even if a stale server error remains
 
+#### Scenario: Acknowledged calculation failure
+- **WHEN** a terminal base or its latest configured child failed, was killed or excepted, or CRYSTAL validation marked the base broken
+- **THEN** show `calculation FAILED` with a brief reason and the independent delivery status, including under `--problems-only`
+- **AND** identify the failed child PK when applicable and report a failed parent separately without duplicating calculation counts
+- **AND** a later successful child retry supersedes an earlier failure
+
 #### Scenario: Missing terminal acknowledgement under a processed parent
 - **WHEN** a terminal base lacks a true final marker even though both parent markers are true
 - **THEN** print its label and PK with `NOT OK - terminal webhook not confirmed`
@@ -180,7 +186,10 @@ or skipped with a short reason. Only successful uploads SHALL create success mar
 ### Requirement: Compact report and predictable exit status
 
 The command SHALL print one line per calculation using `<label> - <pk> - ok` or
-`<label> - <pk> - <NOT OK|pending|skipped> - <short reason>`. Shared archive details SHALL
+`<label> - <pk> - <NOT OK|pending|skipped> - <short reason>`. For failed calculations the
+row SHALL insert `calculation FAILED (<reason>) - delivery ` before the delivery status.
+The summary SHALL count failed calculations independently of delivery counts and exit codes.
+Shared archive details SHALL
 use the parent label or `(parent label not set)`, parent PK and an `archive:` reason.
 The summary SHALL count each calculation once after recovery, excluding supplementary parent
 lines, and count uploaded and failed archives once per parent.

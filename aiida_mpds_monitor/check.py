@@ -22,6 +22,27 @@ from .daemon import is_reported_by_caller
 
 logger = logging.getLogger(__name__)
 
+DELIVERY_STATUSES = {"ok": "ok", "not-ok": "NOT OK", "pending": "pending", "skipped": "skipped"}
+ARCHIVE_ACTIONS = {"uploaded": "uploaded", "upload-failed": "failed"}
+
+
+def status_name(value: str) -> str:
+    """Accept the short CLI names and the labels printed in the summary."""
+    name = "-".join(value.lower().replace("_", " ").split())
+    return {
+        "failed-calculations": "failed",
+        "archives-uploaded": "uploaded",
+        "archive-uploads-failed": "upload-failed",
+    }.get(name, name)
+
+
+def matches_calculation(row: audit.Calculation, status: str) -> bool:
+    if status == "failed":
+        return bool(row.failure)
+    if status == "successful":
+        return row.status == "ok" and not row.failure
+    return row.status == DELIVERY_STATUSES.get(status)
+
 
 @contextmanager
 def quiet_helpers() -> Iterator[None]:
@@ -58,28 +79,36 @@ class Report:
 
     def show(self, family: audit.Family) -> None:
         counts = self.counts
+        status = self.args.status
+        archive = family.archive
         for row in family.rows:
             counts[row.status] += 1
             counts["webhooks"] += row.missing_webhook
+            counts["failed_calculations"] += bool(row.failure)
+            if status and not matches_calculation(row, status):
+                continue
             if self.args.problems_only and row.status == "ok" and not row.failure:
                 continue
             label = self.clean(row.node.label or "") or "(label not set)"
             reason = f" - {row.reason}" if row.reason else ""
+            if status and row.archive_issue and archive:
+                reason = f" - parent {family.parent.pk} archive: {archive.reason}"
             outcome = ""
             if row.failure:
-                counts["failed_calculations"] += 1
                 outcome = f"calculation FAILED ({row.failure}) - delivery "
             print(f"{label} - {row.node.pk} - {outcome}{row.status}{reason}")
+            counts["shown"] += 1
 
-        archive = family.archive
         if archive is None:
             return
-        label = self.clean(family.parent.label or "") or "(parent label not set)"
-        if family.parent_failure:
-            print(f"{label} - {family.parent.pk} - parent FAILED ({family.parent_failure})")
         counts["archives"] += archive.status == "NOT OK"
         counts["eligible"] += bool(archive.sources)
         counts[archive.action + "_archives"] += 1
+        if status and archive.action != ARCHIVE_ACTIONS.get(status):
+            return
+        label = self.clean(family.parent.label or "") or "(parent label not set)"
+        if family.parent_failure and not status:
+            print(f"{label} - {family.parent.pk} - parent FAILED ({family.parent_failure})")
         reason = archive.reason
         if self.args.send_missing_archives:
             action = "would upload" if archive.sources else archive.action
@@ -89,10 +118,25 @@ class Report:
         if self.args.problems_only and archive.status == "ok" and archive.action != "uploaded":
             return
         print(f"{label} - {family.parent.pk} - {archive.status} - archive: {reason}")
+        counts["shown"] += 1
 
     def finish(self) -> int:
         c = self.counts
-        if not sum(c[key] for key in ("ok", "NOT OK", "pending", "skipped")):
+        if self.args.status:
+            print(f"Matching rows ({self.args.status}): {c['shown']}")
+        else:
+            self.show_guidance()
+        failures = ""
+        if c["failed_calculations"]:
+            failures = f"; failed calculations: {c['failed_calculations']}"
+        print(f"Summary: {c['ok']} ok, {c['NOT OK']} NOT OK, {c['pending']} pending, "
+              f"{c['skipped']} skipped; archives uploaded: {c['uploaded_archives']}; "
+              f"archive uploads failed: {c['failed_archives']}{failures}")
+        return int(bool(c["NOT OK"] or c["archives"] or c["failed_archives"]))
+
+    def show_guidance(self) -> None:
+        c = self.counts
+        if not sum(c[key] for key in DELIVERY_STATUSES.values()):
             print("No matching workchains found.")
         if c["webhooks"] or c["archives"]:
             detail = (f"Unconfirmed terminal webhooks: {c['webhooks']}. "
@@ -109,13 +153,6 @@ class Report:
             print(f"Preview: aiida-mpds-check{target} --send-missing-archives --dry-run")
         if c["webhooks"]:
             print("Archive recovery cannot confirm terminal webhooks.")
-        failures = ""
-        if c["failed_calculations"]:
-            failures = f"; failed calculations: {c['failed_calculations']}"
-        print(f"Summary: {c['ok']} ok, {c['NOT OK']} NOT OK, {c['pending']} pending, "
-              f"{c['skipped']} skipped; archives uploaded: {c['uploaded_archives']}; "
-              f"archive uploads failed: {c['failed_archives']}{failures}")
-        return int(bool(c["NOT OK"] or c["archives"] or c["failed_archives"]))
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -130,8 +167,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--parent-pk", type=int, help="Limit inspection and recovery to this root.")
     parser.add_argument("-p", "--period", type=int, metavar="DAYS",
                         help="Limit the scan by parent creation time, e.g. -p 30 for the last 30 days.")
-    parser.add_argument("--problems-only", action="store_true",
-                        help="Hide successful, acknowledged calculations. Keep failures visible.")
+    display = parser.add_mutually_exclusive_group()
+    display.add_argument("--problems-only", action="store_true",
+                         help="Hide successful, acknowledged calculations. Keep failures visible.")
+    display.add_argument(
+        "-s", "--status", type=status_name, metavar="CATEGORY",
+        choices=[*DELIVERY_STATUSES, "failed", "successful", *ARCHIVE_ACTIONS],
+        help="Show only %(choices)s. Filters output only. "
+             "'ok' includes acknowledged failures. 'successful' excludes them. "
+             "Archive outcomes cover this run only.",
+    )
     parser.add_argument("--send-missing-archives", action="store_true",
                         help="Upload eligible archives without local confirmation.")
     parser.add_argument("--dry-run", action="store_true",
@@ -165,6 +210,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if period:
             mode += f" — {period}"
         print(f"{mode} — {report.clean(profile.name)} — local AiiDA acknowledgements only")
+        if send and args.status and config.get("send_archive", True):
+            print("--status filters output only. Recovery covers all eligible parents in scope.")
         if not config.get("send_archive", True):
             print("Archiving disabled by configuration.")
         elif args.send_missing_archives:

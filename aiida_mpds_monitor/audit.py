@@ -29,6 +29,7 @@ class Calculation:
     reason: str = ""
     missing_webhook: bool = False
     failure: str = ""
+    archive_issue: bool = False
 
 
 @dataclass
@@ -297,6 +298,7 @@ class Audit:
         for row in checks:
             if row.status == "ok" and archive.status in ("pending", "NOT OK"):
                 row.status = archive.status
+                row.archive_issue = True
                 row.reason = f"see archive for parent {parent.pk}"
         return Family(
             parent, sorted(rows + checks, key=lambda row: row.node.pk), archive,

@@ -114,6 +114,7 @@ and make no HTTP requests.
 ```bash
 aiida-mpds-check
 aiida-mpds-check -p 30
+aiida-mpds-check -p 30 --status failed
 aiida-mpds-check --problems-only
 aiida-mpds-check --parent-pk 12345
 ```
@@ -172,6 +173,28 @@ caller once and uses a failed parent's own label and PK if it spawned no configu
 Excluded calculations appear as `skipped`. Each shared archive detail counts separately
 from the calculation totals. `--problems-only` hides successful calculations and preserves
 the totals and recovery scope.
+
+### Show one summary category
+
+Use `-s CATEGORY` or `--status CATEGORY` instead of `--problems-only`. For example,
+`aiida-mpds-check -p 30 -s successful` lists only acknowledged calculations without
+a recorded failure. The matching row count appears above the full audit summary.
+
+| Category | Rows shown |
+|---|---|
+| `ok` | All confirmed deliveries, including acknowledged calculation failures |
+| `successful` | Confirmed deliveries with no recorded calculation failure |
+| `not-ok` | Calculations with unresolved delivery problems |
+| `pending` | Calculations awaiting completion or archive readiness |
+| `skipped` | Excluded calculations counted in the summary |
+| `failed` | Failed calculations, regardless of delivery status |
+| `uploaded` | Parent archives uploaded during this run |
+| `upload-failed` | Parent archives whose recovery failed during this run |
+
+**The status filter changes only the display.** The full audit determines the exit code.
+Combine `--parent-pk` or `-p` with `--send-missing-archives` to limit real recovery.
+The two archive outcome categories are empty in read-only audits and previews. They
+describe actions performed during the current command, so they cannot list past uploads.
 
 ### Recover unconfirmed archives
 

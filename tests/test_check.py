@@ -136,6 +136,45 @@ def test_target_scope_and_empty_scan(cli, nodes):
     assert code == 0 and "No matching workchains" in text and "Summary: 0 ok" in text
 
 
+@pytest.mark.parametrize("args", [["--status", "unknown"], ["-s", "ok", "--problems-only"]])
+def test_invalid_status_options_do_not_start_recovery(args):
+    with patch.object(check, "load_profile") as profile, pytest.raises(SystemExit) as result:
+        check.main([SEND, *args])
+    assert result.value.code == 2
+    profile.assert_not_called()
+
+
+def test_status_inlines_archive_reason_without_extra_rows(cli, nodes):
+    parent, base, *_ = nodes
+    code, text = cli("--status", "not-ok", "--parent-pk", str(parent.pk))
+    assert code == 1
+    assert f"NaCl - {base.pk} - NOT OK - parent {parent.pk} archive: upload not confirmed" in text
+    assert text.count("NaCl - ") == 1 and "Matching rows (not-ok): 1" in text
+    code, text = cli("--status", "uploaded", SEND, "--dry-run")
+    assert code == 1 and "NaCl" not in text and "Matching rows (uploaded): 0" in text
+
+
+@pytest.mark.parametrize("category,http,shown", [
+    ("uploaded", 200, 1),
+    ("archive uploads failed", 503, 1),
+    ("upload-failed", 200, 0),
+    ("archives uploaded", 503, 0),
+])
+def test_status_only_shows_matching_archive_actions(cli, nodes, generated, category, http, shown):
+    parent, base, *_ = nodes
+    response = Mock(status_code=http)
+    response.json.return_value = {"message": "secret"}
+    with patch("requests.post", return_value=response) as post:
+        code, text = cli(SEND, "--status", category)
+    post.assert_called_once()
+    assert code == int(http != 200)
+    assert f"NaCl - {base.pk} -" not in text
+    assert text.count(f"NaCl - {parent.pk} -") == shown
+    assert "filters output only" in text
+    assert f"archives uploaded: {int(http == 200)}" in text
+    assert f"archive uploads failed: {int(http != 200)}" in text
+
+
 @pytest.mark.parametrize("value", ["0", "-1", "1.5", "abc"])
 def test_invalid_period_rejected_before_profile_load(value):
     with patch.object(check, "load_profile") as profile, pytest.raises(SystemExit) as result:

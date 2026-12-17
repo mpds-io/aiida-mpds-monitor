@@ -127,6 +127,44 @@ def test_pending_and_skipped_exit_zero(tree, tmp_path, capsys):
     )
 
 
+@pytest.mark.parametrize("category,expected", [
+    ("ok", [2, 3]),
+    ("successful", [2]),
+    ("failed", [3, 4]),
+    ("failed calculations", [3, 4]),
+    ("not-ok", [4]),
+    ("NOT OK", [4]),
+    ("pending", [5]),
+    ("skipped", [6]),
+    ("uploaded", []),
+    ("upload-failed", []),
+])
+def test_status_selects_only_counted_rows(tree, tmp_path, capsys, category, expected):
+    parent, _ = tree
+    parent.is_excepted = True
+    parent.is_finished_ok = False
+    failed = Workflow(3, state="killed")
+    failed.marks[EXTRA_PARENT_PROCESSED] = True
+    parent.called.extend([failed, Workflow(4, state="excepted"), Workflow(6, label=" ")])
+    # An active sibling would defer archive delivery for the entire first parent.
+    active = Workflow(7, process_label="Parent", state="running")
+    active.called = [Workflow(5, state="waiting")]
+    config = tmp_path / "conf.yaml"
+    config.write_text("workchain_hierarchy: {Parent: {Base: [Calc]}}")
+    with patch.object(check, "load_profile", return_value=SimpleNamespace(name="test")), patch.object(
+        audit, "discover", return_value=[parent, active]
+    ):
+        assert check.main(["--config", str(config), "-p", "30", "-s", category]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert [int(line.split(" - ")[1]) for line in lines if " - " in line] == expected
+    assert lines[-2].startswith("Matching rows") and lines[-2].endswith(f": {len(expected)}")
+    assert lines[-1] == (
+        "Summary: 2 ok, 1 NOT OK, 1 pending, 1 skipped; archives uploaded: 0; "
+        "archive uploads failed: 0; failed calculations: 2"
+    )
+    assert not any("parent FAILED" in line or "see archive" in line for line in lines)
+
+
 def test_time_bounds_and_rolling_age(tree):
     parent, _ = tree
     parent.ctime = datetime(2026, 1, 1, tzinfo=timezone.utc)

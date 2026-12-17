@@ -1,9 +1,10 @@
-## Purpose
+# delivery-audit Specification
 
+## Purpose
 Help operators check local acknowledgements for MPDS deliveries and explicitly retry eligible
 parent archives whose delivery AiiDA has not confirmed.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Read-only local audit by default
 
@@ -52,6 +53,17 @@ terminal webhooks from outstanding parent archives.
 - **WHEN** the user passes `--problems-only`
 - **THEN** hide successful calculation rows, preserve counts and selection, and show recovery outcomes
 - **AND** the read-only audit lists the eligible archive count and suggests a scoped preview when applicable
+
+#### Scenario: Display a single summary category
+- **WHEN** the user supplies `-s` or `--status` with `ok`, `not-ok`, `pending`, `skipped` or `failed`
+- **THEN** show only calculation rows counted in that category and include relevant archive reasons inline
+- **AND** `successful` selects the subset of `ok` without calculation failures
+- **AND** show the matching count while preserving the full summary, exit status and recovery scope
+
+#### Scenario: Display an archive recovery outcome
+- **WHEN** the user selects `uploaded` or `upload-failed`
+- **THEN** show only matching parent archive actions from the current invocation
+- **AND** read-only audits and previews have no matching archive actions
 
 ### Requirement: Monitor scope and exclusions
 

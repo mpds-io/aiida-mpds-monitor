@@ -22,13 +22,14 @@ Follow the one-shot `notify.py` CLI pattern with `argparse`, an integer exit sta
 missing or invalid configuration. Avoid `load_config`, daemon logging setup and polling,
 which can write files or mix operational logs into the report.
 
-Use a type-only parent query for `workchain_hierarchy`, including processed parents.
-Apply an optional parent PK restriction in that query. Keep `--problems-only` in the
+Query the configured parent types, including processed parents. Apply optional parent PK
+and `--period` restrictions to that query using the parent creation time and the same UTC
+reference time as the monitor filters. Keep `--problems-only` in the
 renderer. Use the same inspection path for preview, enabling writes only when
 `--send-missing-archives` is present and `--dry-run` is absent.
 Finish query iteration before any recovery commits, as in `scan_and_process`. Use a
-single reference time for `get_time_bounds` and apply its inclusive bounds to parent
-creation time in memory. Pushing these bounds into the query would hide excluded bases.
+single reference time for `get_time_bounds` and apply its inclusive YAML bounds to parent
+creation time in memory. Pushing those bounds into the query would hide excluded bases.
 Reuse `is_reported_by_caller`, direct WorkChain selection, filter parsing and
 `matches_compound_filters`. Share selection predicates where reason reporting needs
 more detail. Inspect configured grandchildren with `get_node_status` and

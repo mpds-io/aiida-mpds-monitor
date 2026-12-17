@@ -29,6 +29,16 @@ The checker SHALL support an existing YAML file via `--config`, targeted selecti
 display alone. The report SHALL identify local evidence and distinguish unconfirmed
 terminal webhooks from outstanding parent archives.
 
+#### Scenario: Limit discovery to recent calculations
+- **WHEN** the user supplies `-p 30` or `--period 30`
+- **THEN** only parents created between 30 days before the UTC scan time and that scan time, inclusive, are considered for reporting, totals, preview and recovery
+- **AND** configured filters still apply within the window and suggested preview commands retain the period
+- **AND** a targeted PK outside the window returns 2 without uploading
+
+#### Scenario: Invalid period
+- **WHEN** the period is not a positive whole number of days
+- **THEN** reject the command with exit 2 before loading the profile or attempting recovery
+
 #### Scenario: Preview before retrying one parent
 - **WHEN** the user supplies a parent PK, `--send-missing-archives` and `--dry-run`
 - **THEN** show the destination host, duplicate risk and which archive would be uploaded or skipped

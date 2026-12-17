@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from aiida.orm import QueryBuilder, WorkChainNode
@@ -45,10 +45,15 @@ class Family:
     archive: Optional[Archive] = None
 
 
-def discover(hierarchy: dict, parent_pk: Optional[int]) -> list[WorkChainNode]:
-    """Apply time bounds later so that excluded work remains visible."""
+def discover(
+    hierarchy: dict, parent_pk: Optional[int], *, window: Optional[tuple[datetime, datetime]] = None,
+) -> list[WorkChainNode]:
+    """Limit discovery to CLI scope. YAML exclusions stay visible within that scope."""
     query = QueryBuilder()
     conditions = filters.build_parent_query_filters({}, hierarchy.keys())
+    if window is not None:
+        start, end = window
+        conditions["ctime"] = {">=": start, "<=": end}
     if parent_pk is not None:
         conditions["id"] = parent_pk
     query.append(WorkChainNode, filters=conditions, tag="parent")
@@ -93,7 +98,7 @@ def previous_rejection(parent: WorkChainNode) -> str:
 class Audit:
     """Freeze the monitor's filter settings and time bounds for one scan."""
 
-    def __init__(self, config: dict) -> None:
+    def __init__(self, config: dict, *, period: Optional[int] = None) -> None:
         self.config = config
         self.hierarchy = config["workchain_hierarchy"]
         daemon.validate_hierarchy(self.hierarchy)
@@ -102,6 +107,7 @@ class Audit:
             if option in config and type(config[option]) is not bool:
                 raise ValueError(f"{option} must be boolean")
         now = datetime.now(timezone.utc)
+        self.window = (now - timedelta(days=period), now) if period is not None else None
         self.after, self.before = filters.get_time_bounds(config, now)
         options = config.get("monitor_filters") or {}
         self.date_start, _ = filters.get_time_bounds(

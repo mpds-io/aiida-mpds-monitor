@@ -96,6 +96,8 @@ class Report:
             print(detail)
         if c["eligible"] and not self.args.send_missing_archives:
             target = f" --parent-pk {self.args.parent_pk}" if self.args.parent_pk else ""
+            if self.args.period is not None:
+                target = f" -p {self.args.period}" + target
             if self.args.config != DEFAULT_CONFIG_PATH:
                 target = " --config " + shlex.quote(self.clean(str(self.args.config))) + target
             print(f"Preview: aiida-mpds-check{target} --send-missing-archives --dry-run")
@@ -117,6 +119,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH,
                         help="Read an existing monitor YAML file.")
     parser.add_argument("--parent-pk", type=int, help="Limit inspection and recovery to this root.")
+    parser.add_argument("-p", "--period", type=int, metavar="DAYS",
+                        help="Limit the scan by parent creation time, e.g. -p 30 for the last 30 days.")
     parser.add_argument("--problems-only", action="store_true",
                         help="Hide ok calculations without changing totals or recovery scope.")
     parser.add_argument("--send-missing-archives", action="store_true",
@@ -124,25 +128,33 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--dry-run", action="store_true",
                         help="Preview recovery without generating archives or making changes.")
     args = parser.parse_args(argv)
+    if args.period is not None and args.period <= 0:
+        parser.error("--period must be a positive number of days")
+    period = ""
+    if args.period is not None:
+        period = f"last {args.period} day{'s' if args.period != 1 else ''}"
     send = args.send_missing_archives and not args.dry_run
     stage = "read monitor configuration"
     try:
         with quiet_helpers():
             config = read_config(args.config)
-            inspector = audit.Audit(config)
+            inspector = audit.Audit(config, period=args.period)
             report = Report(config, args)
             stage = "load AiiDA profile"
             profile = load_profile()
             stage = "query parent workchains"
-            parents = audit.discover(inspector.hierarchy, args.parent_pk)
+            parents = audit.discover(inspector.hierarchy, args.parent_pk, window=inspector.window)
         if args.parent_pk is not None and not parents:
-            print(f"No configured parent with PK {args.parent_pk}.", file=sys.stderr)
+            scope = f" in the {period}" if period else ""
+            print(f"No configured parent with PK {args.parent_pk}{scope}.", file=sys.stderr)
             return 2
 
         stage = "audit deliveries"
         mode = "Archive recovery" if send else "Read-only audit"
         if args.send_missing_archives and args.dry_run:
             mode = "Archive recovery preview (read-only)"
+        if period:
+            mode += f" — {period}"
         print(f"{mode} — {report.clean(profile.name)} — local AiiDA acknowledgements only")
         if not config.get("send_archive", True):
             print("Archiving disabled by configuration.")

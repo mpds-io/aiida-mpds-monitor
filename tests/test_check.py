@@ -2,6 +2,7 @@
 
 import hashlib
 from contextlib import contextmanager
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -133,6 +134,43 @@ def test_target_scope_and_empty_scan(cli, nodes):
     assert code == 1 and f"--parent-pk {parent.pk} --send-missing" in text
     code, text = cli(yaml="workchain_hierarchy: {Other: {}}")
     assert code == 0 and "No matching workchains" in text and "Summary: 0 ok" in text
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "abc"])
+def test_invalid_period_rejected_before_profile_load(value):
+    with patch.object(check, "load_profile") as profile, pytest.raises(SystemExit) as result:
+        check.main(["-p", value, SEND])
+    assert result.value.code == 2
+    profile.assert_not_called()
+
+
+def test_period_boundary_and_preview_scope(cli, nodes):
+    parent = nodes[0]
+    with patch.object(audit, "datetime") as clock:
+        clock.now.return_value = parent.ctime + timedelta(days=30)
+        code, text = cli("-p", "30", "--parent-pk", str(parent.pk))
+        assert code == 1 and "Eligible for retry: 1" in text
+        assert f"-p 30 --parent-pk {parent.pk} --send-missing-archives --dry-run" in text
+        code, text = cli("--period", "30", SEND, "--dry-run")
+        assert code == 1 and "would upload" in text
+        code, text = cli("-p", "30", SEND, yaml="monitor_filters: {max_age_hours: 24}")
+        assert code == 0 and "skipped - exceeds maximum age" in text
+
+
+def test_period_excludes_older_families_from_recovery_and_totals(cli, nodes):
+    parent = nodes[0]
+    with patch.object(audit, "datetime") as clock, patch.object(daemon, "publish_archive") as send:
+        clock.now.return_value = parent.ctime + timedelta(days=30, microseconds=1)
+        code, text = cli("-p", "30", SEND)
+        assert code == 0 and "No matching workchains" in text
+        assert "NaCl" not in text and "0 skipped" in text
+        code, text = cli("-p", "30", "--parent-pk", str(parent.pk), SEND)
+        assert code == 2 and "in the last 30 days" in text
+        send.assert_not_called()
+        assert "NaCl" in cli()[1]
+        assert "NaCl" in cli("-p", "31")[1]
+        clock.now.return_value = parent.ctime - timedelta(seconds=1)
+        assert "NaCl" not in cli("-p", "30")[1]
 
 
 @pytest.mark.parametrize("settings,reason", [

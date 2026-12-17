@@ -113,9 +113,18 @@ and make no HTTP requests.
 
 ```bash
 aiida-mpds-check
+aiida-mpds-check -p 30
 aiida-mpds-check --problems-only
 aiida-mpds-check --parent-pk 12345
 ```
+
+Use `-p 30` (or `--period 30`) to select parent workchains created in the last 30 days.
+The window covers the previous 30 × 24 hours up to the start of the audit, including both
+endpoints. Supply a positive whole number of days. Older parents and their children stay
+out of the report, totals, preview and recovery. Configured monitor filters still apply
+within the window. Omit `-p` to check all dates.
+If you also specify `--parent-pk`, the parent must fall within that window or the
+command exits with code 2.
 
 **Confirmation comes from local AiiDA records.** A terminal status webhook acknowledged
 with HTTP 200 or 409 counts as delivered, including a reported calculation failure.
@@ -158,7 +167,7 @@ aiida-mpds-check --parent-pk 12400 --send-missing-archives --dry-run
 aiida-mpds-check --parent-pk 12400 --send-missing-archives
 ```
 
-Omitting `--parent-pk` selects all configured parents. Only `--send-missing-archives`
+Omitting `--parent-pk` selects all configured parents within the requested period. Only `--send-missing-archives`
 without `--dry-run` authorizes real uploads. It respects monitor filters, labels, termination,
 stage readiness, publishable results, archive retention and `send_archive: false`. An earlier
 success marker prevents re-upload. Run from the daemon's working directory so the two

@@ -64,7 +64,7 @@ def check_child_calculation(base_node, child_types=None, logger=None):
         return False
 
 
-def get_child_calculations(base_node, child_types=None):
+def get_child_calculations(base_node, child_types=None, *, strict: bool = False):
     """Return direct child calculations matching the configured process labels."""
     if child_types is None:
         child_types = ["CrystalParallelCalculation"]
@@ -75,13 +75,17 @@ def get_child_calculations(base_node, child_types=None):
             if hasattr(node, "process_label") and node.process_label in child_types
         ]
     except Exception:
+        if strict:
+            raise
         return []
 
 
-def base_has_ready_children(base_node, child_types=None, all_stages_ready=False):
+def base_has_ready_children(
+    base_node, child_types=None, all_stages_ready=False, *, strict: bool = False,
+):
     """Return whether a base structure has enough successful child calculations."""
     child_calcs = [
-        calc for calc in get_child_calculations(base_node, child_types)
+        calc for calc in get_child_calculations(base_node, child_types, strict=strict)
         if not excluded_from_archive(calc)
     ]
     if not child_calcs:

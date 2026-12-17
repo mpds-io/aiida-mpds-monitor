@@ -10,8 +10,6 @@ from typing import Any, Dict, Iterable, List, Optional
 from aiida import load_profile as load_aiida_profile
 from aiida.orm import CalcJobNode, load_node, WorkChainNode
 
-load_aiida_profile()
-
 try:
     from dft_organizer.core import archive_and_save
 except ModuleNotFoundError as exc:
@@ -75,8 +73,8 @@ def _node_description(node: Any) -> str:
     return f"{process_label} {identifier} (state={state or 'unknown'}, exit_status={exit_status})"
 
 
-def validate_subnodes_succeeded(nodes: Iterable[Any]) -> bool:
-    """Return ``True`` only when all supplied process nodes and descendants succeeded."""
+def unsuccessful_subnodes(nodes: Iterable[Any]) -> List[Any]:
+    """Collect strict readiness blockers, preserving inspection errors for the caller."""
     pending = list(nodes)
     visited = set()
     unsuccessful = []
@@ -91,16 +89,18 @@ def validate_subnodes_succeeded(nodes: Iterable[Any]) -> bool:
             continue
 
         if getattr(node, "is_finished_ok", False) is not True:
-            unsuccessful.append(_node_description(node))
+            unsuccessful.append(node)
+        pending.extend(list(node.called))
+    return unsuccessful
 
-        try:
-            pending.extend(list(node.called))
-        except Exception as exc:
-            print(
-                "Archive generation skipped: could not inspect subnodes of "
-                f"{_node_description(node)}: {exc}"
-            )
-            return False
+
+def validate_subnodes_succeeded(nodes: Iterable[Any]) -> bool:
+    """Return True only when the supplied processes and all descendants succeeded."""
+    try:
+        unsuccessful = [_node_description(node) for node in unsuccessful_subnodes(nodes)]
+    except Exception as exc:
+        print(f"Archive generation skipped: could not inspect subnodes: {exc}")
+        return False
 
     if unsuccessful:
         print(
@@ -231,7 +231,7 @@ def _copy_calculation_input(
     return not required
 
 
-def _iter_called_descendants(nodes: Iterable[Any]) -> Iterable[Any]:
+def _iter_called_descendants(nodes: Iterable[Any], *, strict: bool = False) -> Iterable[Any]:
     """Yield all process nodes called below *nodes* in depth-first order."""
     roots = list(nodes)
     visited = {_node_marker(node) for node in roots}
@@ -241,6 +241,8 @@ def _iter_called_descendants(nodes: Iterable[Any]) -> Iterable[Any]:
         try:
             pending.extend(reversed(list(node.called)))
         except Exception as exc:
+            if strict:
+                raise
             print(f"Warning: Could not inspect subnodes of {_node_description(node)}: {exc}")
 
     while pending:
@@ -254,6 +256,8 @@ def _iter_called_descendants(nodes: Iterable[Any]) -> Iterable[Any]:
         try:
             pending.extend(reversed(list(node.called)))
         except Exception as exc:
+            if strict:
+                raise
             print(f"Warning: Could not inspect subnodes of {_node_description(node)}: {exc}")
 
 
@@ -270,11 +274,13 @@ def _cleanup_staging(directory: Path, root: Path) -> None:
         pass  # Another job or persistent coordination files may still use the root.
 
 
-def _iter_archive_calculations(parent_node: Any, base_nodes: Iterable[Any]) -> Iterable[Any]:
+def _iter_archive_calculations(
+    parent_node: Any, base_nodes: Iterable[Any], *, strict: bool = False,
+) -> Iterable[Any]:
     """Include the parent's own CalcJobs as well as those below its workflows."""
     direct = [node for node in parent_node.called if isinstance(node, CalcJobNode)]
     visited = set()
-    for node in chain(direct, _iter_called_descendants(base_nodes)):
+    for node in chain(direct, _iter_called_descendants(base_nodes, strict=strict)):
         if not isinstance(node, CalcJobNode):
             continue
         marker = _node_marker(node)
@@ -328,13 +334,16 @@ def _write_calculation_phonon_outputs(calculation: Any, directory: Path) -> None
         logger.warning("Could not write Phonopy outputs for calculation %s: %s", calculation.pk, exc)
 
 
-def has_publishable_results(parent_node: Any, base_nodes: Iterable[Any]) -> bool:
+def has_publishable_results(
+    parent_node: Any, base_nodes: Iterable[Any], *, strict: bool = False,
+) -> bool:
     """Require successful retrieved results beyond input generation.
 
     Retrieved-file inspection errors propagate so callers can retry instead of
     treating an unavailable repository as an empty result.
     """
-    for calculation in _iter_archive_calculations(parent_node, base_nodes):
+    found = False
+    for calculation in _iter_archive_calculations(parent_node, base_nodes, strict=strict):
         if excluded_from_archive(calculation):
             continue
         if getattr(calculation, "is_finished_ok", False) is not True:
@@ -343,8 +352,11 @@ def has_publishable_results(parent_node: Any, base_nodes: Iterable[Any]) -> bool
             continue
         retrieved = getattr(calculation.outputs, "retrieved", None)
         if retrieved is not None and retrieved.list_object_names():
-            return True
-    return False
+            if not strict:
+                return True
+            # A preview must not declare a partial, unreadable archive ready to upload.
+            found = True
+    return found
 
 
 def generate_archive(
@@ -444,6 +456,7 @@ def generate_parent_archive(
     require_all_subnodes: bool = True,
     save_input_json: bool = False,
     stage_nodes: Optional[Dict[str, Any]] = None,
+    strict_inspection: bool = False,
 ) -> Optional[Path]:
     """
     Generate a 7z archive for the parent WorkChain with subdirectories for each
@@ -494,7 +507,7 @@ def generate_parent_archive(
         # Traverse every nested workflow and collect retrieved data from CalcJobs.
         skipped = []
         for calculation in sorted(
-            _iter_archive_calculations(parent, base_nodes),
+            _iter_archive_calculations(parent, base_nodes, strict=strict_inspection),
             key=lambda node: getattr(node, "pk", None) or 0,
         ):
             if not isinstance(calculation, CalcJobNode):
@@ -627,4 +640,5 @@ def generate_parent_archive(
 
 
 if __name__ == "__main__":
+    load_aiida_profile()
     generate_parent_archive("64af6cab-5380-4f66-a37f-e8179455a5f9")

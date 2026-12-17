@@ -22,6 +22,27 @@ SHALL send status webhooks, send Telegram messages or query MPDS for delivery st
 - **THEN** the report says "not confirmed" and makes no claim that MPDS lacks the result
 - **AND** help and README explain local acknowledgement, these examples and the risk of duplicate delivery on retry
 
+### Requirement: Targeted inspection and recovery preview
+
+The checker SHALL support an existing YAML file via `--config`, targeted selection via
+`--parent-pk` and a read-only preview via `--dry-run`. `--problems-only` SHALL affect
+display alone. The report SHALL identify local evidence and distinguish unconfirmed
+terminal webhooks from outstanding parent archives.
+
+#### Scenario: Preview before retrying one parent
+- **WHEN** the user supplies a parent PK, `--send-missing-archives` and `--dry-run`
+- **THEN** show the destination host, duplicate risk and which archive would be uploaded or skipped
+- **AND** inspect only that parent under normal filters and perform no recovery side effects
+
+#### Scenario: A requested PK falls outside the configured roots
+- **WHEN** the PK does not identify a configured parent
+- **THEN** return 2 without uploading or falling back to a full scan
+
+#### Scenario: Shorter display
+- **WHEN** the user passes `--problems-only`
+- **THEN** hide successful calculation rows, preserve counts and selection, and show recovery outcomes
+- **AND** the read-only audit lists the eligible archive count and suggests a scoped preview when applicable
+
 ### Requirement: Monitor scope and exclusions
 
 The audit SHALL include all configured parent workchain types regardless of processing marks.
@@ -85,8 +106,12 @@ SHALL identify the parent once, preserving any separate base webhook problems.
 - **AND** one parent line says `archive: upload not confirmed` without attributing a webhook failure
 
 #### Scenario: Publication is deferred
-- **WHEN** an archive is required but the parent or another selected base is active, or configured stage readiness is unmet
+- **WHEN** an archive is required but the parent or another selected base is active, or stage readiness is temporarily unmet
 - **THEN** acknowledged bases are `pending` with the specific blocker and no upload occurs
+
+#### Scenario: A required stage has definitively failed
+- **WHEN** strict readiness is enabled, publishable results exist, and a required stage failed with no work still active or recovered archive ready
+- **THEN** report the permanent blocker as `NOT OK` and do not attempt an upload
 
 #### Scenario: No archive is required
 - **WHEN** `send_archive: false` applies or complete inspection of terminated work finds no successful publishable results and no ready recovery

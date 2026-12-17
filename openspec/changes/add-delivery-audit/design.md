@@ -23,6 +23,9 @@ missing or invalid configuration. Avoid `load_config`, daemon logging setup and 
 which can write files or mix operational logs into the report.
 
 Use a type-only parent query for `workchain_hierarchy`, including processed parents.
+Apply an optional parent PK restriction in that query. Keep `--problems-only` in the
+renderer. Use the same inspection path for preview, enabling writes only when
+`--send-missing-archives` is present and `--dry-run` is absent.
 Finish query iteration before any recovery commits, as in `scan_and_process`. Use a
 single reference time for `get_time_bounds` and apply its inclusive bounds to parent
 creation time in memory. Pushing these bounds into the query would hide excluded bases.
@@ -53,7 +56,7 @@ For unconfirmed archives use the following decision order.
 | Active parent or included base | Defer publication. |
 | Ready `mpds_archive_recovery` | Verify path and digest with `pending_recovered_archive`. Bypass source checks only. |
 | Complete inspection finds no publishable results | No archive required. Explain the skip. |
-| Publishable but monitor readiness unmet | Defer with the stage reason. |
+| Publishable but monitor readiness unmet | Defer active work. Report a terminal strict-stage failure as an unresolved problem. |
 | Publishable and ready | Report upload not confirmed or attempt recovery if requested. |
 
 Use `has_publishable_results` over included sources to distinguish empty results from

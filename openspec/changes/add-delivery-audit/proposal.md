@@ -8,6 +8,8 @@ marker, so an audit must distinguish missing confirmation from evidence of remot
 
 - Add `aiida-mpds-check` for one read-only pass over configured parents and bases, including
   processed parents. Show exclusions and avoid counting nested workflows twice.
+- Support a single parent with `--parent-pk`, a shorter display with `--problems-only`,
+  existing YAML via `--config` and a read-only recovery preview via `--dry-run`.
 - Report each calculation by label and PK as `ok`, `NOT OK`, `pending`, or `skipped`. Check
   terminal webhook and parent archive acknowledgements separately. Explain shared archive
   problems once, redact server errors and finish with counts and a deterministic exit code.
@@ -35,4 +37,4 @@ normal delivery rules. Use existing AiiDA extras, authentication and storage. Up
 and README. No new dependency, remote lookup, webhook schema, archive format, filter policy
 or Telegram changes are proposed.
 
-Implementation awaits approval of this change.
+The approved implementation includes targeted recovery and the initial reporting improvements.

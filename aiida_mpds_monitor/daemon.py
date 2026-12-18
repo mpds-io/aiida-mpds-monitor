@@ -4,6 +4,7 @@ import math
 import os
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -135,6 +136,16 @@ def setup_logger(config):
     return logger
 
 
+@dataclass(frozen=True)
+class ArchiveOutcome:
+    status: str
+    reason: str
+
+    def __bool__(self) -> bool:
+        """Daemon completion includes legitimate no-ops."""
+        return self.status in {"uploaded", "confirmed", "unnecessary"}
+
+
 def generate_and_upload_archive(
     parent_node, base_nodes, config, logger, archive_errors: Optional[ArchiveUploadErrors] = None,
     no_commit: bool = False,
@@ -144,12 +155,21 @@ def generate_and_upload_archive(
     Disabled uploads and terminal parents with no publishable results count as
     complete. Running parents and inspection failures remain pending for retry.
     """
+    return bool(publish_archive(parent_node, base_nodes, config, logger, archive_errors, no_commit))
+
+
+def publish_archive(
+    parent_node: WorkChainNode, base_nodes: list, config: dict, logger: logging.Logger,
+    archive_errors: Optional[ArchiveUploadErrors] = None, no_commit: bool = False,
+    *, expected_recovery: Optional[bool] = None,
+) -> ArchiveOutcome:
+    """Publish once. The checker supplies the recovery state it inspected."""
     if not config.get("send_archive", True):
-        return True
+        return ArchiveOutcome("unnecessary", "archiving disabled")
 
     if not parent_node.is_terminated:
         logger.debug("Parent %s is still active; archive publication deferred", parent_node.pk)
-        return False
+        return ArchiveOutcome("deferred", "parent still active")
 
     pending = (
         parent_node.base.extras.get(EXTRA_ARCHIVE_RECOVERY, None)
@@ -164,26 +184,37 @@ def generate_and_upload_archive(
                 "Could not inspect results for parent %s; leaving publication pending: %s",
                 parent_node.pk, exc,
             )
-            return False
+            return ArchiveOutcome("failed", "result inspection failed")
         if not publishable:
             logger.warning(
                 "Nothing to publish for parent %s: no successful calculation beyond input generation",
                 parent_node.pk,
             )
-            return True
+            return ArchiveOutcome("unnecessary", "no publishable results")
 
     with parent_archive_lock(parent_node.uuid) as acquired:
         if not acquired:
             logger.info("Parent %s is already being uploaded by another monitor", parent_node.pk)
-            return False
+            return ArchiveOutcome("deferred", "another monitor holds the archive lock")
+        # AiiDA refreshes stored extras on access outside the query transaction.
+        if hasattr(parent_node, "base"):
+            extras = parent_node.base.extras
+            if extras.get(EXTRA_ARCHIVE_PROCESSED, False) is True:
+                return ArchiveOutcome("confirmed", "already confirmed")
+            current = extras.get(EXTRA_ARCHIVE_RECOVERY, None)
+            ready = isinstance(current, dict) and current.get("status") == "ready"
+            if expected_recovery is not None and ready != expected_recovery:
+                return ArchiveOutcome("deferred", "recovery state changed, check again")
         return _generate_and_upload_archive(
             parent_node, base_nodes, config, logger, archive_errors, no_commit,
+            strict_inspection=expected_recovery is not None,
         )
 
 
 def _generate_and_upload_archive(
     parent_node, base_nodes, config, logger, archive_errors=None, no_commit=False,
-) -> bool:
+    *, strict_inspection: bool = False,
+) -> ArchiveOutcome:
     """The caller holds the per-parent lock through generation, recovery, and upload."""
 
     stage_nodes = {}
@@ -204,16 +235,18 @@ def _generate_and_upload_archive(
                 base_nodes=base_nodes,
                 require_all_subnodes=config.get("send_archives_all_stages_ready", False),
                 stage_nodes=stage_nodes,
+                **({"strict_inspection": True} if strict_inspection else {}),
             )
     except Exception as exc:
         logger.exception(
             f"Error generating archive for parent {parent_node.pk}: {exc}"
         )
-        return False
+        reason = "recovered file verification failed" if using_recovered else "generation failed"
+        return ArchiveOutcome("failed", reason)
 
     if not archive_path:
         logger.warning(f"Failed to generate archive for parent {parent_node.pk}")
-        return False
+        return ArchiveOutcome("failed", "generation failed")
 
     logger.info(f"Generated archive for parent {parent_node.pk}: {archive_path}")
     system_labels = [
@@ -261,30 +294,41 @@ def _generate_and_upload_archive(
         logger.exception(
             f"Error uploading archive for parent {parent_node.pk}: {exc}"
         )
-        return False
+        return ArchiveOutcome("failed", "upload or repair failed")
 
     if not uploaded:
         logger.warning(
             f"Failed to upload archive for parent {parent_node.pk} to "
             f"{upload_url}; keeping {archive_path} for manual recovery"
         )
-        return False
+        reason = f"HTTP {result.status_code}" if result.status_code else "no acknowledgement"
+        return ArchiveOutcome("failed", f"upload not confirmed ({reason})")
 
     logger.info(f"Uploaded archive for parent {parent_node.pk} to {upload_url}")
     if not no_commit and hasattr(parent_node, "base"):
+        try:
+            # Close the race between unlock and the daemon's aggregate bookkeeping.
+            parent_node.base.extras.set(EXTRA_ARCHIVE_PROCESSED, True)
+        except Exception:
+            logger.exception("Could not record archive acknowledgement for %s", parent_node.pk)
+            return ArchiveOutcome("failed", "HTTP 200 but local confirmation failed, check before retry")
         recovery = parent_node.base.extras.get(EXTRA_ARCHIVE_RECOVERY, None)
         if isinstance(recovery, dict) and recovery.get("status") == "ready":
-            parent_node.base.extras.set(EXTRA_ARCHIVE_PROCESSED, True)
-            parent_node.base.extras.delete(EXTRA_ARCHIVE_RECOVERY)
+            try:
+                parent_node.base.extras.delete(EXTRA_ARCHIVE_RECOVERY)
+            except Exception:
+                logger.warning("Could not clear recovery record for %s", parent_node.pk)
+                return ArchiveOutcome("uploaded", "HTTP 200, recovery record retained")
+    outcome = ArchiveOutcome("uploaded", "recovered file" if using_recovered else "HTTP 200")
     if no_commit and using_recovered:
         logger.info("Kept pending recovered archive because --no-commit preserves its AiiDA record")
-        return True
+        return outcome
     if config.get("archive_keep", False):
         logger.info(f"Kept archive {archive_path} (archive_keep=true)")
-        return True
+        return outcome
 
     cleanup_uploaded_archive(archive_path, keep_errors=config.get("archive_keep_errors", False))
-    return True
+    return outcome
 
 
 def process_base_workchain(
@@ -341,6 +385,20 @@ def process_base_workchain(
             logger.warning(f"Failed to send webhook for '{label}'")
             return False
     return True
+
+
+def select_archive_bases(
+    base_nodes: list, children: dict, all_stages: bool, *, strict: bool = False,
+) -> list:
+    """Select the ready sources for a normal (non-failed) parent."""
+    ready = [
+        base for base in base_nodes
+        if base_has_ready_children(
+            base, child_types=children.get(base.process_label, []),
+            all_stages_ready=all_stages, strict=strict,
+        )
+    ]
+    return [] if all_stages and len(ready) != len(base_nodes) else ready
 
 
 def scan_and_process(
@@ -402,15 +460,9 @@ def scan_and_process(
             selected_elements=selected_elements,
             elements_match=elements_match,
         )
-        archive_base_nodes = [
-            base
-            for base in base_nodes
-            if base_has_ready_children(
-                base,
-                child_types=hierarchy.get(parent_label, {}).get(base.process_label, []),
-                all_stages_ready=config.get("send_archives_all_stages_ready", False),
-            )
-        ]
+        archive_base_nodes = select_archive_bases(
+            base_nodes, hierarchy[parent_label], config.get("send_archives_all_stages_ready", False),
+        )
 
         if parent_is_broken:
             if force or not parent_node.base.extras.get(EXTRA_PARENT_PROCESSED, False):
@@ -518,11 +570,7 @@ def scan_and_process(
         processing_complete = (
             parent_node.is_terminated and bool(base_nodes) and all_terminal and not any_failed
         )
-        archive_ready = bool(archive_base_nodes) and (
-            config.get("send_archives_all_stages_ready", False)
-            and len(archive_base_nodes) == len(base_nodes)
-            or not config.get("send_archives_all_stages_ready", False)
-        )
+        archive_ready = bool(archive_base_nodes)
         archive_uploaded = parent_node.base.extras.get(
             EXTRA_ARCHIVE_PROCESSED, False
         )
@@ -714,6 +762,20 @@ def scan_archive_server_errors() -> Optional[str]:
     return "⚠️ Archive upload errors (re-examined)\n\n" + "\n\n".join(notices)
 
 
+def validate_hierarchy(hierarchy: dict) -> None:
+    if not isinstance(hierarchy, dict):
+        raise ValueError("workchain_hierarchy must be a mapping")
+    for parent, children in hierarchy.items():
+        if not isinstance(parent, str) or not isinstance(children, dict):
+            raise ValueError("Invalid workchain hierarchy")
+        for child, calculations in children.items():
+            if (
+                not isinstance(child, str) or not isinstance(calculations, list)
+                or not all(isinstance(label, str) for label in calculations)
+            ):
+                raise ValueError("Invalid workchain hierarchy")
+
+
 def reload_monitor_config(
     config: AttributeDict, config_path: Path, logger: logging.Logger,
     logging_level: Optional[str] = None,
@@ -730,17 +792,7 @@ def reload_monitor_config(
         ):
             raise ValueError("poll_interval must be a positive finite number")
         hierarchy = updated.workchain_hierarchy
-        if not isinstance(hierarchy, dict):
-            raise ValueError("workchain_hierarchy must be a mapping")
-        for parent, children in hierarchy.items():
-            if not isinstance(parent, str) or not isinstance(children, dict):
-                raise ValueError("Invalid workchain hierarchy")
-            for child, calculations in children.items():
-                if (
-                    not isinstance(child, str) or not isinstance(calculations, list)
-                    or not all(isinstance(label, str) for label in calculations)
-                ):
-                    raise ValueError("Invalid workchain hierarchy")
+        validate_hierarchy(hierarchy)
         get_time_bounds(updated)
         get_allowed_element_counts(updated)
         get_element_count_greater_than(updated)

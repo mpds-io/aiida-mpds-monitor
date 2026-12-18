@@ -6,6 +6,7 @@
 
 - YAML configuration for parent, child, and calculation process types.
 - Status webhooks for completed and failed calculations.
+- Read-only delivery audits and optional recovery of unconfirmed parent archives.
 - `.7z` archives of retrieved outputs and submitted inputs.
 - FLEUR phonon archives include the standard Phonopy outputs `qpoints.yaml` (Gamma), `mesh.hdf5` (8×8×8), and `thermal_properties.yaml` (0 and 300 K) when the calculation provides force constants.
 - CRYSTAL archive validation and recovery after a specific server rejection.
@@ -103,6 +104,137 @@ The daemon scans the default AiiDA profile at the configured polling interval. I
 
 `--resend-all` still applies the configured hierarchy and monitor filters. Combine it with `--dry-run` for a single inspection scan. If you supply both `--dry-run` and `--no-commit`, the daemon uses dry-run mode.
 
+### Check delivery
+
+Run `aiida-mpds-check` with the default AiiDA profile and an existing monitor configuration.
+It reads `~/.aiida/aiida_mpds_monitor/conf.yaml` unless you pass `--config PATH`. The default
+audit and recovery preview leave extras and files untouched. They need no delivery credentials
+and make no HTTP requests.
+
+```bash
+aiida-mpds-check
+aiida-mpds-check -p 30
+aiida-mpds-check -p 30 --status failed
+aiida-mpds-check --problems-only
+aiida-mpds-check --parent-pk 12345
+```
+
+Use `-p 30` (or `--period 30`) to select parent workchains created in the last 30 days.
+The window covers the previous 30 × 24 hours up to the start of the audit, including both
+endpoints. Supply a positive whole number of days. Older parents and their children stay
+out of the report, totals, preview and recovery. Configured monitor filters still apply
+within the window. Omit `-p` to check all dates.
+If you also specify `--parent-pk`, the parent must fall within that window or the
+command exits with code 2.
+
+**Confirmation comes from local AiiDA records.** A terminal status webhook acknowledged
+with HTTP 200 or 409 counts as delivered, including a reported calculation failure.
+An in-progress acknowledgement alone is insufficient. A base is `ok` when its terminal
+webhook is acknowledged and the required parent archive stage is complete or inapplicable.
+Archive completion can mean that there was nothing to publish. The checker cannot verify
+which files MPDS holds. A timeout after acceptance or delivery via `aiida-mpds-submit` can
+leave confirmation missing.
+
+**Calculation failures remain visible even with `--problems-only`.** The checker follows
+the latest configured child attempt, so it can flag a failed calculation even when its
+base workchain exited with status zero. A successful retry supersedes an earlier failure.
+For example, an acknowledged failure can appear as follows.
+
+```text
+SiC - 12404 - calculation FAILED (child 12405 excepted, OUTPUT missing) - delivery ok
+SiC - 12400 - parent FAILED (excepted)
+SiC - 12400 - skipped - archive: no publishable successful results
+```
+
+Use `verdi process report 12405` to investigate the child. The summary counts failed
+calculations separately from delivery results. A failed calculation with acknowledged
+delivery alone leaves the exit code at 0. Parent diagnostics do not add another
+calculation to the totals.
+
+An example audit with one shared archive issue looks like this.
+
+```text
+Read-only audit — production — local AiiDA acknowledgements only
+NaCl - 12401 - ok
+SiC - 12404 - NOT OK - see archive for parent 12400
+SiC - 12400 - NOT OK - archive: upload not confirmed, previous rejection HTTP 503
+LiF - 12406 - NOT OK - terminal webhook not confirmed
+MgO - 12408 - pending - calculation running
+MgO - 12407 - pending - archive: parent still active
+(label not set) - 12410 - skipped - empty label
+Unconfirmed terminal webhooks: 1. Unconfirmed parent archives: 1. Eligible for retry: 1.
+Preview: aiida-mpds-check --send-missing-archives --dry-run
+Archive recovery cannot confirm terminal webhooks.
+Summary: 1 ok, 2 NOT OK, 1 pending, 1 skipped; archives uploaded: 0; archive uploads failed: 0
+```
+
+The audit includes processed parents. It reports nested roots through their configured
+caller once and uses a failed parent's own label and PK if it spawned no configured bases.
+Excluded calculations appear as `skipped`. Each shared archive detail counts separately
+from the calculation totals. `--problems-only` hides successful calculations and preserves
+the totals and recovery scope.
+
+### Show one summary category
+
+Use `-s CATEGORY` or `--status CATEGORY` instead of `--problems-only`. For example,
+`aiida-mpds-check -p 30 -s successful` lists only acknowledged calculations without
+a recorded failure. The matching row count appears above the full audit summary.
+
+| Category | Rows shown |
+|---|---|
+| `ok` | All confirmed deliveries, including acknowledged calculation failures |
+| `successful` | Confirmed deliveries with no recorded calculation failure |
+| `not-ok` | Calculations with unresolved delivery problems |
+| `pending` | Calculations awaiting completion or archive readiness |
+| `skipped` | Excluded calculations counted in the summary |
+| `failed` | Failed calculations, regardless of delivery status |
+| `uploaded` | Parent archives uploaded during this run |
+| `upload-failed` | Parent archives whose recovery failed during this run |
+
+**The status filter changes only the display.** The full audit determines the exit code.
+Combine `--parent-pk` or `-p` with `--send-missing-archives` to limit real recovery.
+The two archive outcome categories are empty in read-only audits and previews. They
+describe actions performed during the current command, so they cannot list past uploads.
+
+### Recover unconfirmed archives
+
+**Retrying can duplicate an upload that MPDS already accepted.** Preview the selection
+and destination first. Use the parent PK from the archive detail to limit both commands.
+
+```bash
+aiida-mpds-check --parent-pk 12400 --send-missing-archives --dry-run
+aiida-mpds-check --parent-pk 12400 --send-missing-archives
+```
+
+Omitting `--parent-pk` selects all configured parents within the requested period. Only `--send-missing-archives`
+without `--dry-run` authorizes real uploads. It respects monitor filters, labels, termination,
+stage readiness, publishable results, archive retention and `send_archive: false`. An earlier
+success marker prevents re-upload. Run from the daemon's working directory so the two
+processes share per-parent file locks. Separate working directories and hosts cannot
+coordinate through these locks.
+
+Recovery uses the configured archive endpoint and credentials and can update AiiDA extras.
+It never sends status webhooks or Telegram messages. An eligible archive can be uploaded
+even if a terminal webhook remains unconfirmed. CRYSTAL validation can also flag a broken
+base for a corrected webhook on the daemon's next scan. A ready repaired archive is checked
+against its stored path and checksum before reuse. If excluded siblings make its contents
+uncertain, the checker skips the upload. Failed uploads retain their files for recovery.
+
+The report shows the final state after recovery. An upload that resolves the only issue
+produces rows like these.
+
+```text
+SiC - 12404 - ok
+SiC - 12400 - ok - archive: uploaded - HTTP 200
+Summary: 1 ok, 0 NOT OK, 0 pending, 0 skipped; archives uploaded: 1; archive uploads failed: 0
+```
+
+| Exit | Meaning |
+|---|---|
+| `0` | No unresolved delivery problems. Pending or skipped items alone and an empty scan also return 0. |
+| `1` | A delivery remains unconfirmed or requested recovery failed, including generation or recording failure. |
+| `2` | The audit could not run, for example due to invalid configuration, a profile error or a missing requested parent. |
+
 ### Submit one parent
 
 ```bash
@@ -166,7 +298,7 @@ Status webhooks use form fields `payload`, `status`, and `key`. Status values in
 
 ### Workflow filters
 
-Filters apply to daemon MPDS deliveries, including `--resend-all`. Manual submission and Telegram reports ignore them.
+Filters apply to daemon MPDS deliveries, including `--resend-all`, and to delivery audits and recovery. Manual submission and Telegram reports ignore them.
 
 ```yaml
 monitor_filters:
@@ -228,7 +360,7 @@ Input-policy failures and cross-stage inconsistencies do not prove that an AiiDA
 
 A repaired archive requires a valid `STRUCT`. Recovery also requires mappings from invalid folders to CRYSTAL calculation nodes. A second upload failure retains the cleaned archive and a checksum in `mpds_archive_recovery`; later scans retry that file without rebuilding or revalidating it. Missing or modified pending files prevent upload.
 
-`--no-commit` permits repair and upload without writing flags or delivery extras. `--dry-run` makes no upload request and cannot trigger recovery. Automatic recovery applies to the daemon; use the repair command below for standalone archives.
+`--no-commit` permits daemon repair and upload without writing flags or delivery extras. `--dry-run` makes no upload request and cannot trigger recovery. The daemon and `aiida-mpds-check --send-missing-archives` support automatic recovery. Use the repair command below for standalone archives.
 
 ### Check or repair an archive
 

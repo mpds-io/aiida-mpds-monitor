@@ -100,9 +100,12 @@ aiida-mpds-submit 12345 --dry-run
 1. **daemon.py** polls `WorkChainNode` objects by `process_label`, walks
    `called` descendants, and delegates status checks and delivery. Marks
    processed parents with an AiiDA extra (`webhook_parent_processed`) to avoid
-   duplicates. Archive generation and upload are gated by the `send_archive`
-   config key (default `true`). After a successful archive upload, deletes the
-   local `.7z` file unless `archive_keep` is `true`.
+   duplicates. Webhook delivery is gated by the `send_webhook` config key
+   (default `true`); disabled delivery sends nothing and leaves nodes
+   unmarked. Archive generation and upload are gated by the `send_archive`
+   config key (default `true`), independently of webhook delivery. After a
+   successful archive upload, deletes the local `.7z` file unless
+   `archive_keep` is `true`.
 2. **status.py** translates AiiDA process states (`finished`, `running`,
    `excepted`, …) into a small internal vocabulary (`finished`, `excepted`,
    `waiting`). Inspects the last grandchild calculation to detect child
@@ -182,6 +185,9 @@ aiida-mpds-submit 12345 --dry-run
   - `MPDS_MONITOR_KEY` -- bearer-like auth token sent with every webhook request.
   - `MPDS_ARCHIVE_KEY` -- auth token for archive uploads. Overrides `archive_key`
     config. Falls back to `MPDS_MONITOR_KEY` if neither is set.
+- **Webhook config** in `conf.yaml`:
+  - `send_webhook` -- boolean (default `true`). When `false`, skip all webhook
+    delivery and leave delivery extras unset; archive handling is unaffected.
 - **Archive config** in `conf.yaml`:
   - `archive_upload_url` -- full URL for archive uploads. Leave empty to fall
     back to `webhook_url + "/upload/absolidix"` (logs a deprecation warning).

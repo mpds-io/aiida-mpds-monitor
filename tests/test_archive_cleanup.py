@@ -174,3 +174,57 @@ def test_manual_submit_preserves_server_rejected_archive(tmp_path):
     assert archive.exists()
     retained, = (tmp_path / "unsent").glob("*.rejected-*.7z")
     assert retained.read_bytes() == b"rejected"
+
+
+def test_manual_submit_respects_send_webhook_toggle(tmp_path, capsys):
+    archive = tmp_path / "material.7z"
+    archive.write_bytes(b"archive")
+    child = SimpleNamespace(label="material", pk=2, process_label="BaseCrystalWorkChain")
+    parent = SimpleNamespace(
+        pk=1, uuid="parent", process_label="MPDSStructureWorkChain", called=[child],
+        is_failed=False, is_excepted=False, is_killed=False,
+    )
+    config = {
+        "send_webhook": False,
+        "workchain_hierarchy": {"MPDSStructureWorkChain": {"BaseCrystalWorkChain": []}},
+    }
+    with patch.object(submit, "load_node", return_value=parent), patch.object(
+        submit, "WorkChainNode", object
+    ), patch.object(submit, "get_node_status", return_value="finished"), patch.object(
+        submit, "send_webhook", return_value=True
+    ) as webhook, patch.object(
+        submit, "base_has_ready_children", return_value=True
+    ), patch.object(
+        submit, "generate_parent_archive", return_value=archive
+    ) as generate, patch.object(submit, "send_archive", return_value=True) as upload:
+        submit.submit_parent(1, "http://localhost/webhook", config=config)
+    webhook.assert_not_called()
+    assert "Webhooks disabled by configuration; not sending 'material'" in capsys.readouterr().out
+    generate.assert_called_once()
+    upload.assert_called_once()
+
+
+def test_manual_submit_skips_error_webhooks_when_disabled(tmp_path, capsys):
+    child = SimpleNamespace(label="material", pk=2, process_label="BaseCrystalWorkChain")
+    broken = SimpleNamespace(
+        pk=3, uuid="broken", process_label="MPDSStructureWorkChain", called=[child],
+        is_failed=True, is_excepted=False, is_killed=False,
+    )
+    childless = SimpleNamespace(
+        pk=4, uuid="childless", process_label="MPDSStructureWorkChain", label="material",
+        called=[], is_failed=False, is_excepted=True, is_killed=False,
+    )
+    config = {
+        "send_webhook": False,
+        "workchain_hierarchy": {"MPDSStructureWorkChain": {"BaseCrystalWorkChain": []}},
+    }
+    with patch.object(submit, "load_node", side_effect=[broken, childless]), patch.object(
+        submit, "WorkChainNode", object
+    ), patch.object(submit, "get_node_status", return_value="excepted"), patch.object(
+        submit, "send_webhook", return_value=True
+    ) as webhook:
+        submit.submit_parent(3, "http://localhost/webhook", config=config)
+        submit.submit_parent(4, "http://localhost/webhook", config=config)
+    webhook.assert_not_called()
+    text = capsys.readouterr().out
+    assert text.count("Webhooks disabled by configuration; not sending 'material'") == 2

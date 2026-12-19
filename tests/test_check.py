@@ -65,7 +65,8 @@ def test_entry_point_and_fatal_errors(tmp_path, capsys):
     assert check.main(args) == 2
     assert not config.exists()
     with patch.object(check, "load_profile", side_effect=ValueError("secret")) as profile:
-        for bad in ("auth_key: [secret", "workchain_hierarchy: 1", "send_archive: 'false'"):
+        for bad in ("auth_key: [secret", "workchain_hierarchy: 1", "send_archive: 'false'",
+                    "send_webhook: 'false'"):
             config.write_text(bad)
             assert check.main(args) == 2
         profile.assert_not_called()
@@ -226,6 +227,11 @@ def test_disabled_and_exclusions(cli, nodes, settings, reason):
     generate.assert_not_called()
     assert code == 0 and reason in text and "skipped" in text
     assert ARCHIVE not in nodes[0].base.extras.all
+
+
+def test_webhook_toggle_notice(cli, nodes):
+    code, text = cli(yaml="send_webhook: false")
+    assert code == 1 and "Webhooks disabled by configuration." in text
 
 
 def test_blank_label(cli, nodes):

@@ -34,6 +34,7 @@ DEFAULT_CONFIG = {
     "archive_keep_errors": False,
     "archive_errors_dir": "",
     "archive_key": "",
+    "send_webhook": True,
     "send_archive": True,
     "send_archives_all_stages_ready": False,
     "monitor_filters": {

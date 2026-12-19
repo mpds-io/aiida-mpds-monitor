@@ -29,6 +29,7 @@ def submit_parent(
 
     # Get hierarchy
     hierarchy = config.get("workchain_hierarchy", {}) if config else {}
+    webhooks_enabled = bool(config.get("send_webhook", True)) if config else True
 
     # Get child workchain types to search for from hierarchy
     parent_label = parent_node.process_label
@@ -66,6 +67,8 @@ def submit_parent(
                         print(
                             f"[DRY-RUN] Parent {parent_pk} failed — would send: payload='{payload}', status='{status}'"
                         )
+                    elif not webhooks_enabled:
+                        print(f"Webhooks disabled by configuration; not sending '{payload}'")
                     else:
                         if send_webhook(
                             webhook_url, payload, status, key=webhook_key
@@ -90,6 +93,8 @@ def submit_parent(
                 payload = label.strip()
                 if dry_run:
                     print(f"[DRY-RUN] Parent {parent_pk} failed with no children — would send: payload='{payload}', status='{status}'")
+                elif not webhooks_enabled:
+                    print(f"Webhooks disabled by configuration; not sending '{payload}'")
                 else:
                     if send_webhook(webhook_url, payload, status, key=webhook_key):
                         print(f"Sent ERROR webhook for parent '{payload}' ({status}, no children spawned)")
@@ -120,6 +125,8 @@ def submit_parent(
             print(
                 f"[DRY-RUN] Would send: payload='{label}', status='{status}'"
             )
+        elif not webhooks_enabled:
+            print(f"Webhooks disabled by configuration; not sending '{label}'")
         else:
             if send_webhook(webhook_url, label, status, key=webhook_key):
                 print(f"Sent webhook for '{label}' ({status})")

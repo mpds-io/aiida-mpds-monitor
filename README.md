@@ -55,6 +55,7 @@ webhook_url: "http://localhost:8080"
 archive_upload_url: "http://localhost:8080/upload"
 poll_interval: 30
 
+send_webhook: true
 send_archive: true
 archive_keep: false
 archive_keep_errors: false
@@ -272,6 +273,7 @@ The daemon reloads YAML before each scan. Invalid updates produce a warning, and
 | `archive_key` | Empty | Archive authentication fallback. |
 | `archive_bid` | Unset | Optional `bid` upload form field. |
 | `archive_schema_id` | Unset | Optional `schema_id` upload form field. |
+| `send_webhook` | `true` | Enable status webhook delivery. When `false`, webhooks are not sent and deliveries are left unmarked; archive handling is unaffected. |
 | `send_archive` | `true` | Enable archive generation and upload. |
 | `send_archives_all_stages_ready` | `false` | Require all selected subcalculations to succeed before initial archive generation. |
 | `archive_keep` | `false` | Keep local archives after successful uploads. Failed uploads retain the file. |

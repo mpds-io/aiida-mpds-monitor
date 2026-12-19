@@ -140,8 +140,10 @@ class Audit:
         self.config = config
         self.hierarchy = config["workchain_hierarchy"]
         daemon.validate_hierarchy(self.hierarchy)
-        for option in ("send_archive", "send_archives_all_stages_ready", "archive_keep",
-                       "archive_keep_errors"):
+        for option in (
+            "send_webhook", "send_archive", "send_archives_all_stages_ready",
+            "archive_keep", "archive_keep_errors",
+        ):
             if option in config and type(config[option]) is not bool:
                 raise ValueError(f"{option} must be boolean")
         now = datetime.now(timezone.utc)

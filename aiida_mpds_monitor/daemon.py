@@ -340,12 +340,17 @@ def process_base_workchain(
     parent_label,
     no_commit=False,
     force=False,
+    webhook_enabled=True,
 ):
     """Handle one base workchain node.
 
     ``force`` makes the parent eligible for a scan, but successful per-node
     delivery marks are still respected.  This lets ``--resend-all`` retry only
     deliveries that were not completed previously.
+
+    ``webhook_enabled=False`` skips delivery without marking the node: the
+    return value then reports node terminality only, so archive handling
+    stays independent of webhook delivery.
     """
     label = base_node.label
     if not label or not label.strip():
@@ -366,6 +371,11 @@ def process_base_workchain(
 
         # still running
         if status == STATUS_WAITING:
+            if not webhook_enabled:
+                logger.debug(
+                    f"Webhook delivery disabled for '{label}'; not sending in-progress status"
+                )
+                return None
             if not inprogress_sent:
                 if send_webhook(webhook_url, label, status, key=webhook_key):
                     if not no_commit:
@@ -376,6 +386,11 @@ def process_base_workchain(
             return None
 
         # finished or excepted
+        if not webhook_enabled:
+            logger.info(
+                f"Webhook delivery disabled for '{label}' (status: {status}); leaving it unmarked"
+            )
+            return True
         if send_webhook(webhook_url, label, status, key=webhook_key):
             if not no_commit:
                 base_node.base.extras.set(EXTRA_PARENT_PROCESSED, True)
@@ -410,6 +425,7 @@ def scan_and_process(
         archive_options["no_commit"] = True
     webhook_url = config.webhook_url
     webhook_key = get_auth_key(config)
+    webhook_enabled = config.get("send_webhook", True)
     # Get parent workchain types from hierarchy keys
     hierarchy = config.get("workchain_hierarchy", {})
     workchain_types = list(hierarchy.keys())
@@ -483,7 +499,12 @@ def scan_and_process(
                                 logger=logger,
                             )
 
-                            if send_webhook(
+                            if not webhook_enabled:
+                                logger.info(
+                                    f"Webhook delivery disabled for subtask '{label}' "
+                                    f"(status: {status}, parent {parent_node.pk} failed); leaving it unmarked"
+                                )
+                            elif send_webhook(
                                 webhook_url,
                                 label.strip(),
                                 status,
@@ -530,7 +551,12 @@ def scan_and_process(
                         elements_match,
                     ):
                         status = get_node_status(parent_node, child_types=[], logger=logger)
-                        if send_webhook(webhook_url, label.strip(), status, key=webhook_key):
+                        if not webhook_enabled:
+                            logger.info(
+                                f"Webhook delivery disabled for parent '{label}' "
+                                f"(status: {status}, no children spawned); leaving it unmarked"
+                            )
+                        elif send_webhook(webhook_url, label.strip(), status, key=webhook_key):
                             logger.warning(
                                 f"ERROR webhook sent for parent '{label}' (status: {status}, no children spawned)"
                             )
@@ -560,6 +586,7 @@ def scan_and_process(
                 parent_label,
                 no_commit=no_commit,
                 force=force,
+                webhook_enabled=webhook_enabled,
             )
             if result is False:
                 any_failed = True

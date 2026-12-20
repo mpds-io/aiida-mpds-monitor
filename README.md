@@ -101,9 +101,10 @@ The daemon scans the default AiiDA profile at the configured polling interval. I
 | `--dry-run` | Scan and log without HTTP requests or AiiDA extra updates. |
 | `--no-commit` | Send results without updating AiiDA extras. |
 | `--resend-all` | Scan eligible parents once, including processed parents, then exit. Respect successful delivery markers and retry deliveries without them. |
+| `--force-reupload` | Regenerate and re-upload archives even for parents already confirmed by the `webhook_archive_processed` extra. Implies a single forced scan like `--resend-all`, then exit. Webhook delivery still respects success markers. |
 | `--logging-level LEVEL`, `-l LEVEL` | Set `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`. Default: `ERROR`. |
 
-`--resend-all` still applies the configured hierarchy and monitor filters. Combine it with `--dry-run` for a single inspection scan. If you supply both `--dry-run` and `--no-commit`, the daemon uses dry-run mode.
+`--resend-all` still applies the configured hierarchy and monitor filters. Combine it with `--dry-run` for a single inspection scan. If you supply both `--dry-run` and `--no-commit`, the daemon uses dry-run mode. `--force-reupload` skips only the per-parent archive confirmation marker; readiness, publishable-results, and compound filters still apply.
 
 ### Check delivery
 

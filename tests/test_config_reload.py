@@ -41,6 +41,7 @@ def test_resend_all_scans_once_and_exits_without_sleep(tmp_path, dry_run, no_com
     else:
         scan.assert_called_once_with(
             config, ANY, no_commit=no_commit, force=True, archive_errors=ANY,
+            force_reupload=False,
         )
         dry_scan.assert_not_called()
     sleep.assert_not_called()
@@ -289,5 +290,5 @@ def test_cli_passes_config_path_and_logging_override_to_loop(tmp_path, monkeypat
         daemon.main()
     loop.assert_called_once_with(
         config, logger, dry_run=False, no_commit=False, force=False,
-        config_path=path, logging_level="DEBUG",
+        force_reupload=False, config_path=path, logging_level="DEBUG",
     )

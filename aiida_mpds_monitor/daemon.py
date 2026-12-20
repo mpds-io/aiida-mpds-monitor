@@ -339,12 +339,12 @@ def process_base_workchain(
     hierarchy,
     parent_label,
     no_commit=False,
-    force=False,
+    force_rescan=False,
     webhook_enabled=True,
 ):
     """Handle one base workchain node.
 
-    ``force`` makes the parent eligible for a scan, but successful per-node
+    ``force_rescan`` makes the parent eligible for a scan, but successful per-node
     delivery marks are still respected.  This lets ``--resend-all`` retry only
     deliveries that were not completed previously.
 
@@ -417,8 +417,8 @@ def select_archive_bases(
 
 
 def scan_and_process(
-    config, logger, no_commit=False, force=False,
-    archive_errors: Optional[ArchiveUploadErrors] = None, force_reupload: bool = False,
+    config, logger, no_commit=False, force_rescan=False,
+    archive_errors: Optional[ArchiveUploadErrors] = None, force_reupload=False,
 ):
     """Scan and deliver every eligible parent once.
 
@@ -450,7 +450,7 @@ def scan_and_process(
     )
 
     # We process only those that are not yet marked as processed
-    if not force:
+    if not force_rescan:
         qb.add_filter("parent", {"extras": {"!has_key": EXTRA_PARENT_PROCESSED}})
 
     # Exhaust the iterator before processing: iterall holds a storage transaction
@@ -487,7 +487,7 @@ def scan_and_process(
         )
 
         if parent_is_broken:
-            if force or not parent_node.base.extras.get(EXTRA_PARENT_PROCESSED, False):
+            if force_rescan or not parent_node.base.extras.get(EXTRA_PARENT_PROCESSED, False):
                 if base_nodes:
                     all_webhooks_sent = True
                     # If parent is broken, send actual status for each base workchain
@@ -597,7 +597,7 @@ def scan_and_process(
                 hierarchy,
                 parent_label,
                 no_commit=no_commit,
-                force=force,
+                force_rescan=force_rescan,
                 webhook_enabled=webhook_enabled,
             )
             if result is False:
@@ -648,7 +648,7 @@ def scan_and_process(
 
 
 # For dry-run testing
-def scan_and_process_dry_run(config, logger, force=False):
+def scan_and_process_dry_run(config, logger, force_rescan=False):
     # Get parent workchain types from hierarchy keys
     hierarchy = config.get("workchain_hierarchy", {})
     workchain_types = list(hierarchy.keys())
@@ -663,7 +663,7 @@ def scan_and_process_dry_run(config, logger, force=False):
         filters=build_parent_query_filters(config, workchain_types),
         tag="parent",
     )
-    if not force:
+    if not force_rescan:
         qb.add_filter("parent", {"extras": {"!has_key": EXTRA_PARENT_PROCESSED}})
 
     for parent_node in qb.iterall():
@@ -865,12 +865,12 @@ def reload_monitor_config(
 
 
 def run_monitor_loop(
-    config, logger, dry_run=False, no_commit=False, force=False, force_reupload=False,
+    config, logger, dry_run=False, no_commit=False, force_rescan=False, force_reupload=False,
     config_path: Optional[Path] = None, logging_level: Optional[str] = None,
 ):
     """Run monitor scans continuously, or scan once and exit when forced.
 
-    ``force`` includes previously processed parents while respecting individual
+    ``force_rescan`` includes previously processed parents while respecting individual
     delivery marks. A forced scan exits without polling again, even on error.
     ``force_reupload`` additionally re-delivers archives whose uploads were
     previously confirmed, ignoring the per-parent archive marker.
@@ -938,7 +938,7 @@ def run_monitor_loop(
                     reports.notifier = notifier
             if dry_run:
                 # In test mode, we emulate the behavior without sending
-                scan_and_process_dry_run(config, logger, force=force)
+                scan_and_process_dry_run(config, logger, force_rescan=force_rescan)
             else:
                 if notifier is not None:
                     try:
@@ -954,11 +954,11 @@ def run_monitor_loop(
                     except Exception:
                         logger.warning("Notification scan failed; continuing MPDS monitoring")
                 scan_and_process(
-                    config, logger, no_commit=no_commit, force=force,
+                    config, logger, no_commit=no_commit, force_rescan=force_rescan,
                     archive_errors=archive_errors, force_reupload=force_reupload,
                 )
 
-            if force:
+            if force_rescan:
                 logger.info("Forced resend scan completed; exiting")
                 break
         except KeyboardInterrupt:
@@ -966,7 +966,7 @@ def run_monitor_loop(
             break
         except Exception as e:
             logger.exception(f"Unexpected error: {e}")
-            if force:
+            if force_rescan:
                 raise
         time.sleep(config.poll_interval)
 
@@ -1016,7 +1016,7 @@ def main():
     dry_run = args.dry_run
     no_commit = args.no_commit
     force_reupload = args.force_reupload
-    force = args.resend_all or force_reupload
+    force_rescan = args.resend_all or force_reupload
 
     if dry_run and no_commit:
         print("--dry-run and --no-commit are mutually exclusive. Using --test.")
@@ -1043,8 +1043,8 @@ def main():
     else:
         mode = "NORMAL"
 
-    if force:
-        mode += " [FORCE]"
+    if force_rescan:
+        mode += " [FORCE-RESCAN]"
 
     if force_reupload:
         mode += " [FORCE-REUPLOAD]"
@@ -1083,7 +1083,7 @@ def main():
         logger,
         dry_run=dry_run,
         no_commit=no_commit,
-        force=force,
+        force_rescan=force_rescan,
         force_reupload=force_reupload,
         config_path=DEFAULT_CONFIG_PATH,
         logging_level=config.log_level,

@@ -32,15 +32,15 @@ def test_resend_all_scans_once_and_exits_without_sleep(tmp_path, dry_run, no_com
         side_effect=[None, AssertionError("Repeated dry-run scan")],
     ) as dry_scan, patch.object(daemon.time, "sleep") as sleep:
         daemon.run_monitor_loop(
-            config, MagicMock(), force=True, dry_run=dry_run, no_commit=no_commit,
+            config, MagicMock(), force_rescan=True, dry_run=dry_run, no_commit=no_commit,
             config_path=path,
         )
     if dry_run:
-        dry_scan.assert_called_once_with(config, ANY, force=True)
+        dry_scan.assert_called_once_with(config, ANY, force_rescan=True)
         scan.assert_not_called()
     else:
         scan.assert_called_once_with(
-            config, ANY, no_commit=no_commit, force=True, archive_errors=ANY,
+            config, ANY, no_commit=no_commit, force_rescan=True, archive_errors=ANY,
             force_reupload=False,
         )
         dry_scan.assert_not_called()
@@ -55,7 +55,7 @@ def test_resend_all_does_not_retry_unexpected_scan_errors(tmp_path):
         daemon, "scan_and_process", side_effect=RuntimeError("Scan failed")
     ) as scan, patch.object(daemon.time, "sleep") as sleep:
         with pytest.raises(RuntimeError, match="Scan failed"):
-            daemon.run_monitor_loop(config, MagicMock(), force=True)
+            daemon.run_monitor_loop(config, MagicMock(), force_rescan=True)
     scan.assert_called_once()
     sleep.assert_not_called()
 
@@ -289,6 +289,6 @@ def test_cli_passes_config_path_and_logging_override_to_loop(tmp_path, monkeypat
     ) as loop:
         daemon.main()
     loop.assert_called_once_with(
-        config, logger, dry_run=False, no_commit=False, force=False,
+        config, logger, dry_run=False, no_commit=False, force_rescan=False,
         force_reupload=False, config_path=path, logging_level="DEBUG",
     )

@@ -1,4 +1,4 @@
-"""--force-reupload bypasses the webhook_archive_processed confirmation marker."""
+"""--force-reupload bypasses the webhook_archive_processed confirmation marker"""
 
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
@@ -67,7 +67,7 @@ def test_resend_all_still_honours_the_archive_marker(scan, monkeypatch, broken):
     with patch.object(daemon, "generate_parent_archive", return_value=scan.archive), patch.object(
         daemon, "send_archive",
     ) as upload:
-        daemon.scan_and_process(scan.config, MagicMock(), force=True)
+        daemon.scan_and_process(scan.config, MagicMock(), force_rescan=True)
     upload.assert_not_called()
 
 
@@ -80,7 +80,7 @@ def test_force_reupload_redelivers_confirmed_archives(scan, monkeypatch, broken)
         daemon, "send_archive", return_value=True,
     ) as upload:
         daemon.scan_and_process(
-            scan.config, MagicMock(), force=True, force_reupload=True,
+            scan.config, MagicMock(), force_rescan=True, force_reupload=True,
         )
     upload.assert_called_once()
     assert scan.stored[EXTRA_ARCHIVE_PROCESSED] is True
@@ -93,7 +93,7 @@ def test_force_reupload_still_requires_ready_sources(scan, monkeypatch):
         daemon, "send_archive",
     ) as upload:
         daemon.scan_and_process(
-            scan.config, MagicMock(), force=True, force_reupload=True,
+            scan.config, MagicMock(), force_rescan=True, force_reupload=True,
         )
     upload.assert_not_called()
 
@@ -106,10 +106,10 @@ def test_force_reupload_scans_once_and_exits(tmp_path):
         daemon, "scan_and_process", side_effect=[None, AssertionError("Repeated scan")]
     ) as scan, patch.object(daemon.time, "sleep") as sleep:
         daemon.run_monitor_loop(
-            config, MagicMock(), force=True, force_reupload=True, config_path=path,
+            config, MagicMock(), force_rescan=True, force_reupload=True, config_path=path,
         )
     scan.assert_called_once_with(
-        config, ANY, no_commit=False, force=True, archive_errors=ANY,
+        config, ANY, no_commit=False, force_rescan=True, archive_errors=ANY,
         force_reupload=True,
     )
     sleep.assert_not_called()
@@ -129,6 +129,6 @@ def test_cli_wires_force_reupload_flag(tmp_path, monkeypatch):
     ) as loop:
         daemon.main()
     loop.assert_called_once_with(
-        config, logger, dry_run=False, no_commit=False, force=True,
+        config, logger, dry_run=False, no_commit=False, force_rescan=True,
         force_reupload=True, config_path=path, logging_level="DEBUG",
     )

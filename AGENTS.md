@@ -198,6 +198,9 @@ aiida-mpds-submit 12345 --dry-run
   - `--dry-run` -- scan and log, skip sends and marks.
   - `--no-commit` -- send webhooks but skip setting AiiDA extras.
   - `--resend-all` -- ignore existing processed flags and re-deliver.
+  - `--force-reupload` -- re-upload archives even for parents marked
+    `webhook_archive_processed`; implies a single forced scan like
+    `--resend-all`.
   - `--logging-level` / `-l` -- runtime verbosity (`DEBUG` ... `CRITICAL`).
 - **Logging destinations**: `log_file`, `log_max_bytes`, `log_backup_count`
   are all configurable via YAML.

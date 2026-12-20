@@ -83,6 +83,7 @@ def test_disabled_telegram_still_tracks_server_errors():
     errors.assert_called_once_with()
     scan.assert_called_once_with(
         config, logger, no_commit=False, force=False, archive_errors=errors.return_value,
+        force_reupload=False,
     )
 
 

@@ -345,8 +345,14 @@ def process_base_workchain(
 
 def scan_and_process(
     config, logger, no_commit=False, force=False,
-    archive_errors: Optional[ArchiveUploadErrors] = None,
+    archive_errors: Optional[ArchiveUploadErrors] = None, force_reupload: bool = False,
 ):
+    """Scan and deliver every eligible parent once.
+
+    ``force_reupload`` re-delivers archives even for parents whose uploads
+    were previously confirmed by the ``webhook_archive_processed`` marker.
+    Delivery of webhooks still respects the per-node success markers.
+    """
     archive_options = {"archive_errors": archive_errors} if archive_errors is not None else {}
     if no_commit:
         archive_options["no_commit"] = True
@@ -448,6 +454,12 @@ def scan_and_process(
                     archive_uploaded = parent_node.base.extras.get(
                         EXTRA_ARCHIVE_PROCESSED, False
                     )
+                    if force_reupload and archive_uploaded:
+                        logger.debug(
+                            "Re-uploading confirmed archive for failed parent %s "
+                            "(--force-reupload)", parent_node.pk,
+                        )
+                        archive_uploaded = False
                     if all_webhooks_sent and not archive_uploaded:
                         archive_uploaded = generate_and_upload_archive(
                             parent_node,
@@ -526,6 +538,12 @@ def scan_and_process(
         archive_uploaded = parent_node.base.extras.get(
             EXTRA_ARCHIVE_PROCESSED, False
         )
+        if force_reupload and archive_uploaded:
+            logger.debug(
+                "Re-uploading confirmed archive for parent %s (--force-reupload)",
+                parent_node.pk,
+            )
+            archive_uploaded = False
         recovery = parent_node.base.extras.get(EXTRA_ARCHIVE_RECOVERY, {})
         recovery_pending = isinstance(recovery, dict) and recovery.get("status") == "ready"
         if processing_complete and (archive_ready or recovery_pending) and not archive_uploaded:
@@ -767,13 +785,15 @@ def reload_monitor_config(
 
 
 def run_monitor_loop(
-    config, logger, dry_run=False, no_commit=False, force=False,
+    config, logger, dry_run=False, no_commit=False, force=False, force_reupload=False,
     config_path: Optional[Path] = None, logging_level: Optional[str] = None,
 ):
     """Run monitor scans continuously, or scan once and exit when forced.
 
     ``force`` includes previously processed parents while respecting individual
     delivery marks. A forced scan exits without polling again, even on error.
+    ``force_reupload`` additionally re-delivers archives whose uploads were
+    previously confirmed, ignoring the per-parent archive marker.
 
     When ``config_path`` is provided, reload it before each scan. Preserve CLI
     logging overrides and notification history across configuration changes.
@@ -855,7 +875,7 @@ def run_monitor_loop(
                         logger.warning("Notification scan failed; continuing MPDS monitoring")
                 scan_and_process(
                     config, logger, no_commit=no_commit, force=force,
-                    archive_errors=archive_errors,
+                    archive_errors=archive_errors, force_reupload=force_reupload,
                 )
 
             if force:
@@ -894,6 +914,15 @@ def main():
         ),
     )
     parser.add_argument(
+        "--force-reupload",
+        action="store_true",
+        help=(
+            "Re-upload archives for every eligible parent, even ones already confirmed "
+            "by the webhook_archive_processed marker. Implies a single forced scan like "
+            "--resend-all, then exit. Webhook delivery still respects success markers."
+        ),
+    )
+    parser.add_argument(
         "--logging-level",
         "-l",
         dest="logging_level",
@@ -906,7 +935,8 @@ def main():
     # In --no-commit mode, webhooks are sent, but no extras are set on nodes.
     dry_run = args.dry_run
     no_commit = args.no_commit
-    force = args.resend_all
+    force_reupload = args.force_reupload
+    force = args.resend_all or force_reupload
 
     if dry_run and no_commit:
         print("--dry-run and --no-commit are mutually exclusive. Using --test.")
@@ -935,6 +965,9 @@ def main():
 
     if force:
         mode += " [FORCE]"
+
+    if force_reupload:
+        mode += " [FORCE-REUPLOAD]"
 
     logger.info(f"Starting AiiDA MPDS Monitor daemon [{mode}]")
     logger.info(f"Webhook URL: {config.webhook_url}")
@@ -971,6 +1004,7 @@ def main():
         dry_run=dry_run,
         no_commit=no_commit,
         force=force,
+        force_reupload=force_reupload,
         config_path=DEFAULT_CONFIG_PATH,
         logging_level=config.log_level,
     )

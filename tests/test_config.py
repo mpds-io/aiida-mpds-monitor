@@ -49,6 +49,10 @@ def test_archive_key_resolution_order(monkeypatch):
     assert get_archive_key(config) == "webhook-env-secret"
 
 
+def test_send_webhook_is_enabled_by_default():
+    assert DEFAULT_CONFIG["send_webhook"] is True
+
+
 def test_default_filter_configuration_is_disabled():
     assert DEFAULT_CONFIG["monitor_filters"] == {
         "created_after": None,

@@ -212,6 +212,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"{mode} — {report.clean(profile.name)} — local AiiDA acknowledgements only")
         if send and args.status and config.get("send_archive", True):
             print("--status filters output only. Recovery covers all eligible parents in scope.")
+        if not config.get("send_webhook", True):
+            print("Webhooks disabled by configuration.")
         if not config.get("send_archive", True):
             print("Archiving disabled by configuration.")
         elif args.send_missing_archives:

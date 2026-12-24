@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aiida-mpds-monitor"
-version = "0.12.4"
+version = "0.12.5"
 description = "AiiDA webhook monitor for the MPDS DFT workflows"
 readme = "README.md"
 license = "MIT"
